@@ -1,5 +1,7 @@
 # Red Alert 2 Recomp installeren en updaten
 
+[English](install-and-update.md) · Nederlands
+
 Gebruik de ZIP voor **Windows x64** of **Linux x86-64** uit de [Releases van deze fork](https://github.com/BTobben/redalert2-recomp/releases). De ZIP bevat de setup, updater en bouwbestanden. Recomp wordt op je pc gebouwd met je eigen spelbestanden. Voor een nieuwe cd-installatie heb je de originele Engelstalige **Allied**- en **Soviet**-cd van Red Alert 2 nodig, als schijf, uitgepakte map of ISO/MDF-image.
 
 Pak de hele ZIP uit en laat alle bestanden bij elkaar. Open op Windows `RedAlert2-Setup.exe`. Open op Linux `RedAlert2-Setup-Linux`. Als je archiefprogramma het uitvoerbare kenmerk heeft weggelaten, open dan een terminal in de uitgepakte map en voer het volgende uit.
@@ -28,7 +30,7 @@ De wizard opent lokaal in je browser. Houd die open tijdens het bouwen. Reservee
 ## Bestaande Recomp-installatie updaten
 
 1. Sluit Red Alert 2 en pak de nieuwe ZIP uit in een eigen map. Start daar de updater.
-2. Kies **Updaten**. Selecteer de **bestaande Recomp-map** die `run_lift.py` en `game/` bevat en klik op **Locatie controleren**.
+2. Kies **Updaten**. Selecteer de **bestaande Recomp-map** die `run_lift.py` en `game/` bevat en klik op **Locatie controleren**. Als de wizard al een map heeft gekozen, kun je die wijzigen onder **Geavanceerde instellingen → Andere map kiezen**.
 3. Klik bij de gevonden installatie op **Updaten**. De updater controleert de bronbestanden, maakt een back-up van de bestanden die hij vervangt en bouwt Recomp in de bestaande map. Saves en persoonlijke spelinstellingen blijven in die map staan.
 4. Wacht tot **Recomp is bijgewerkt en gebouwd** verschijnt. Start daarna het spel vanuit je bestaande installatie. Onder **Geavanceerde instellingen → Back-upmap** vind je de back-up van de vervangen bestanden.
 

@@ -1,6 +1,9 @@
 # Red Alert 2 and Yuri's Revenge — Static Recompilation
 
-**[⬇ Download the installer](https://github.com/sp00nznet/redalert2-recomp/releases)**: Windows, Linux and macOS. You need your own copy of the game.
+**[Download the CD installer and updater](https://github.com/BTobben/redalert2-recomp/releases)**
+for Windows x64 or Linux x86-64. The wizard uses your own copy of Red Alert 2.
+
+[Install and update guide](docs/install-and-update.md) · [Nederlandse handleiding](docs/installeren-en-updaten.md)
 
 Static recompilation of **Command & Conquer: Red Alert 2** (Westwood Studios,
 2000) and its expansion **Yuri's Revenge** (2001) from their shipping Win32
@@ -15,12 +18,12 @@ same way in [tiberiansun-recomp](https://github.com/sp00nznet/tiberiansun-recomp
 This is not [OpenRA](https://www.openra.net/), a separate engine that
 reimplements the rules: this runs Westwood's own code, recompiled.
 
-![Main menu](docs/screenshots/main-menu.png)
+![Red Alert 2 main menu in the Linux Recomp build](docs/screenshots/comparison/menu-hd-art.webp)
 
 ## What the remaster adds
 
-- **Its own window**: a Direct3D 11 presenter, resizable or borderless
-  fullscreen (F11, Alt+Enter), sharp at any size and on high-DPI screens.
+- **Resizable window and borderless fullscreen** (F11, Alt+Enter), with
+  a Direct3D 11 presenter on Windows and SDL on Linux.
 - **Scaling** (F12): sharp-bilinear by default, smooth, CRT, nearest, or whole
   multiples only.
 - **A settings menu** (F10, or right-click beside the picture): scaling,
@@ -29,9 +32,14 @@ reimplements the rules: this runs Westwood's own code, recompiled.
 - **High resolution and widescreen**: 1280x720 up to 3840x2160, more of the
   battlefield on screen ([hires.md](docs/hires.md)).
 - **HD vehicles**: units, their shadows and aircraft drawn at twice (or three
-  times) the resolution from the game's own voxel models, at no cost in frame
-  time; or *1x smooth*, antialiasing the units at the game's own size
+  times) the resolution from the game's own voxel models, or *1x smooth*
+  antialiasing at their original size
   ([voxels.md](docs/voxels.md)).
+- **Local HD artwork** prepared by setup and reused on later updates. Supported
+  sprites and menu images are enhanced from your own game files.
+- **Battlefield zoom on Linux** follows the mouse pointer when scrolling.
+  HUD scale has its own setting and the minimap outline follows the visible
+  area. Rebind the zoom keys under **Customize Keyboard → Interface**.
 - **Modern controls** (F10): left-click to select, right-click to order, and
   Shift-click a build icon to queue five ([modern-controls.md](docs/modern-controls.md)).
 - **Battle info** (F10): health bars on every object or the damaged ones, and
@@ -43,28 +51,33 @@ reimplements the rules: this runs Westwood's own code, recompiled.
 - **Windows, Linux and macOS**, natively on all three: no Wine, and no
   Visual C++ redistributable to install. It also runs under Wine and CrossOver.
 
-`--classic` gives the original display, and `--original` runs the shipping
-machine code for comparison.
+The Windows host supports `--classic` for the legacy display and `--original`
+for testing the shipping machine code.
 
 ## Getting Started
 
-You need your own game files. Use the Steam or EA App (Origin) folder holding
-`game.exe` and `gamemd.exe`, or prepare base Red Alert 2 from the two English
-retail CDs using [the CD setup](#setup-from-the-retail-cds).
+### Install or update Red Alert 2 from the retail CDs
 
-### The installer (easiest)
+1. Download the Windows x64 or Linux x86-64 ZIP and extract the whole archive. [Fork releases](https://github.com/BTobben/redalert2-recomp/releases)
+2. Open `RedAlert2-Setup.exe` on Windows or `RedAlert2-Setup-Linux` on Linux.
+3. Choose **Install** for a fresh build from the English Allied and Soviet
+   CDs, or **Update** to rebuild an existing Recomp installation with the
+   bundled changes. Both flows prepare the local HD artwork when needed.
 
-1. Download the one for your system from the
-   **[latest release](https://github.com/sp00nznet/redalert2-recomp/releases)**:
-   `RA2-Recomp-Installer-windows-x64.exe`, `-linux-x64.tar.gz` or
-   `-macos-arm64.zip`.
-2. Open it. It finds your game in Steam or the EA App, or you point it at the folder.
-3. Press **Build my recomp**, and when it's done, **Play**.
+See the [illustrated English guide](docs/install-and-update.md) or the
+[Nederlandse handleiding](docs/installeren-en-updaten.md).
 
-The first build takes 30 to 60 minutes and about 6 GB; it installs the tools
-it needs (on Windows, Visual Studio's Build Tools, asking for permission
-once). The installers aren't signed yet: on Windows, SmartScreen asks first
-(**More info**, then **Run anyway**); on a Mac, right-click it and pick **Open**.
+### Upstream installer for Steam, EA App and macOS users
+
+Use the [upstream installer](https://github.com/sp00nznet/redalert2-recomp/releases)
+with the Steam or EA App (Origin) folder containing `game.exe` and `gamemd.exe`.
+It can build Red Alert 2 and Yuri's Revenge on Windows, Linux and macOS.
+Open the installer, select your game folder if prompted, choose
+**Build my recomp** and then **Play**.
+
+The first build takes around 30 to 60 minutes and needs around 6 GB of space.
+The upstream installer can install required tools, including Visual Studio
+Build Tools on Windows. The installer is unsigned.
 
 ### The setup scripts
 
@@ -83,9 +96,9 @@ each platform's details, Wine and the command line are in
 Open **RedAlert2-Setup.exe** (Windows x64) or **RedAlert2-Setup-Linux**
 (Linux x86-64) from the unpacked Recomp folder. The installer opens a local
 window using your browser. Select each CD as a mounted drive, an extracted
-folder or an image. With one physical drive, choose **Eén cd-station?** to
-read the Allied disc before swapping in the Soviet disc. Click **Installeren**
-to import the files, apply the update and build Recomp, then **Spelen** when
+folder or an image. With one physical drive, choose **Using one drive?** in
+**Advanced settings** to read the Allied disc before swapping in the Soviet disc. Click **Install**
+to import the files, apply the update and build Recomp, then **Play** when
 the build finishes. Windows asks for administrator permission when the setup
 starts and can then install missing tools, including Git and 7-Zip, via
 Windows Package Manager. On Linux, Zenity or KDialog enables browsing, and you can also enter
@@ -116,15 +129,11 @@ Recomp chooses the initial battlefield resolution at game startup from the monit
 size, available system memory and CPU core count. It defaults to sharp scaling
 and fullscreen. Use **F10 → Game resolution → Automatic (recommended)** to
 follow monitor changes, or choose a fixed size in F10. A fixed resolution, filter
-or window setting takes priority. For base Red Alert 2, restart after changing
-the resolution. In the updater the same overrides are under **Advanced display
-options**, collapsed by default. The CnCNet section checks for Yuri’s Revenge files and links to the official
-client setup. The external client handles CnCNet matches.
-
-For the graphical CD installer and updater, download the Windows x64 or
-Linux x86-64 ZIP under [Releases](https://github.com/BTobben/redalert2-recomp/releases).
-The [illustrated installation and update guide](docs/installeren-en-updaten.md)
-(Nederlands) covers both flows.
+or window setting takes priority. The restart requirement depends on the
+platform and where you change the setting. The updater exposes the same
+overrides under **Advanced settings → Display settings**. The CnCNet section
+checks for Yuri’s Revenge files and links to the official client setup. The
+external client handles CnCNet matches.
 
 The graphical setup lives in `launcher/cdsetup`. Build the installer from
 sources with Go 1.22 or later. Run the matching command from that directory
@@ -222,9 +231,17 @@ game on Windows, natively on Linux and macOS.
 
 ## Screenshots
 
-Recorded headlessly by the recompiled game. The standout feature is **HD
-vehicles** -- the renderer draws voxel units (tanks, aircraft, ships) at two
-or three times their size. The same Grizzly tank at 1x, 2x and 3x:
+The Linux build gallery shows the Red Alert 2 main menu and the same Allied
+skirmish save with source artwork and with the locally prepared HD artwork.
+It also shows the base in widescreen and the opening Allied campaign mission. [Visual comparison](docs/visual-comparison.md)
+
+![Allied base on Isle of War in widescreen](docs/screenshots/comparison/isle-of-war-widescreen.webp)
+
+### Earlier gallery
+
+The earlier gallery includes the [Yuri's Revenge main menu](docs/screenshots/main-menu.png)
+and scenes recorded headlessly by the recompiled game. The Grizzly tank below
+shows the voxel renderer at 1×, 2× and 3×.
 
 ![HD vehicles at 1x, 2x and 3x](docs/screenshots/hd-voxels-scales.png)
 
@@ -244,6 +261,8 @@ the [Alcatraz briefing](docs/screenshots/alcatraz-briefing.png), [Yuri](docs/scr
 
 ## Documentation
 
+- [Install and update](docs/install-and-update.md) · [Nederlands](docs/installeren-en-updaten.md)
+- [Red Alert 2 visual comparison](docs/visual-comparison.md)
 - [docs/building.md](docs/building.md): building by hand, Linux, macOS, Wine, the command line, the lifted C
 - [docs/RECON.md](docs/RECON.md): the binaries, the build and the class map
 - [docs/host.md](docs/host.md): the host, headless DirectDraw, registration-free COM
