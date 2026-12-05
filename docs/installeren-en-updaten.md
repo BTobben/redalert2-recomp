@@ -1,0 +1,45 @@
+# Red Alert 2 Recomp installeren en updaten
+
+Gebruik de ZIP voor **Windows x64** of **Linux x86-64** uit de [Releases van deze fork](https://github.com/BTobben/redalert2-recomp/releases). De ZIP bevat de setup, updater en bouwbestanden. Recomp wordt op je pc gebouwd met je eigen spelbestanden. Voor een nieuwe cd-installatie heb je de originele Engelstalige **Allied**- en **Soviet**-cd van Red Alert 2 nodig, als schijf, uitgepakte map of ISO/MDF-image.
+
+Pak de hele ZIP uit en laat alle bestanden bij elkaar. Open op Windows `RedAlert2-Setup.exe`. Open op Linux `RedAlert2-Setup-Linux`. Als je archiefprogramma het uitvoerbare kenmerk heeft weggelaten, open dan een terminal in de uitgepakte map en voer het volgende uit.
+
+```sh
+chmod +x RedAlert2-Setup-Linux
+./RedAlert2-Setup-Linux
+```
+
+De wizard opent lokaal in je browser. Houd die open tijdens het bouwen. Reserveer voor de eerste build circa 6 GB vrije schijfruimte en reken op 30 tot 60 minuten, afhankelijk van je pc. Onder Linux meldt de setup welke ontwikkelpakketten nog nodig zijn, zoals SDL2, SDL2_ttf, FFmpeg en de bouwtools. Windows kan om toestemming vragen om bouwtools te installeren en de officiële spelupdate toe te passen.
+
+![Hoofdmenu met Installeren en Updaten](screenshots/cdsetup/01-hoofdmenu.png)
+
+## Nieuwe installatie
+
+1. Kies **Installeren**. Selecteer de **Allied-cd** bij CD 1 en de **Soviet-cd** bij CD 2. Gebruik **Eén cd-station?** als je fysieke cd’s in dezelfde speler wilt wisselen. Bij een MDS houd je het bijbehorende MDF-bestand in dezelfde map.
+2. Klik op **Installeren**. De setup leest de spelbestanden in, past Westwoods officiële 1.006-update toe en bouwt Recomp. Onder **Installatielog** zie je welke stap bezig is.
+3. Klik bij **Klaar om te spelen** op **Spelen**. Voor een volgende start gebruik je de snelkoppeling of het startbestand dat de setup in je Recomp-map heeft aangemaakt.
+
+![Keuze van de Allied- en Soviet-cd](screenshots/cdsetup/02-cds-kiezen.png)
+
+![Installatie draait met een voortgangsbalk en installatielog](screenshots/cdsetup/03-installatie-bezig.png)
+
+![Installatie afgerond met de knop Spelen](screenshots/cdsetup/04-installatie-klaar.png)
+
+## Bestaande Recomp-installatie updaten
+
+1. Sluit Red Alert 2 en pak de nieuwe ZIP uit in een eigen map. Start daar de updater.
+2. Kies **Updaten**. Selecteer de **bestaande Recomp-map** die `run_lift.py` en `game/` bevat en klik op **Locatie controleren**.
+3. Klik bij de gevonden installatie op **Updaten**. De updater controleert de bronbestanden, maakt een back-up van de bestanden die hij vervangt en bouwt Recomp in de bestaande map. Saves en persoonlijke spelinstellingen blijven in die map staan.
+4. Wacht tot **Recomp is bijgewerkt en gebouwd** verschijnt. Start daarna het spel vanuit je bestaande installatie. Onder **Geavanceerde instellingen → Back-upmap** vind je de back-up van de vervangen bestanden.
+
+![Bestaande Recomp-map kiezen](screenshots/cdsetup/05-updatemap-kiezen.png)
+
+![Gecontroleerde installatie met de knop Updaten](screenshots/cdsetup/06-update-beschikbaar.png)
+
+![Update voltooid met back-up en status van het HD-pakket](screenshots/cdsetup/07-update-klaar.png)
+
+## HD-artwork
+
+Na een geslaagde installatie of update bereidt de wizard het pakket uit je lokale spelbestanden voor. Een geldig bestaand pakket wordt hergebruikt. Op een geschikte losse Vulkan-GPU kan de wizard Real-ESRGAN gebruiken voor kleurenafbeeldingen. Op de CPU gebruikt hij een lokale 2×-methode. Onder **Geavanceerde instellingen → HD-artwork voorbereiden** kun je de methode kiezen of voorbereiding overslaan. Het spel laadt het resultaat uit `hd-textures/game-artwork/`.
+
+De screenshots tonen dezelfde wizard met voorbeeldpaden en testbestanden.

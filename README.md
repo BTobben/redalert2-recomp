@@ -48,10 +48,9 @@ machine code for comparison.
 
 ## Getting Started
 
-You need **your own copy**: the Steam or EA App (Origin) build of *Command &
-Conquer: Red Alert 2 and Yuri's Revenge*, the folder holding `game.exe` and
-`gamemd.exe`. Nothing from the game is in this repository or downloaded for
-you; everything is built on your machine from your copy.
+You need your own game files. Use the Steam or EA App (Origin) folder holding
+`game.exe` and `gamemd.exe`, or prepare base Red Alert 2 from the two English
+retail CDs using [the CD setup](#setup-from-the-retail-cds).
 
 ### The installer (easiest)
 
@@ -78,6 +77,128 @@ The script asks before installing anything, finds the game, and catalogs,
 lifts and builds both games; a rerun skips finished steps. Building by hand,
 each platform's details, Wine and the command line are in
 **[docs/building.md](docs/building.md)**.
+
+### Setup from the retail CDs
+
+Open **RedAlert2-Setup.exe** (Windows x64) or **RedAlert2-Setup-Linux**
+(Linux x86-64) from the unpacked Recomp folder. The installer opens a local
+window using your browser. Select each CD as a mounted drive, an extracted
+folder or an image. With one physical drive, choose **Eén cd-station?** to
+read the Allied disc before swapping in the Soviet disc. Click **Installeren**
+to import the files, apply the update and build Recomp, then **Spelen** when
+the build finishes. Windows asks for administrator permission when the setup
+starts and can then install missing tools, including Git and 7-Zip, via
+Windows Package Manager. On Linux, Zenity or KDialog enables browsing, and you can also enter
+the paths directly.
+
+Choose **Update** to patch an existing v0.1.4 Recomp folder from this
+package and rebuild base Red Alert 2 with its installed game data. Select the
+Recomp folder or its `game` subfolder. The updater checks the bundled changes
+against known source versions before writing and reports conflicting filenames.
+Previous versions of changed files are saved in a `recomp-backup-*` folder in
+the selected installation. A build failure can be retried from **Update**.
+
+On Windows, **Update** also looks for Recomp ZIP extractions in the current
+user’s Downloads and Desktop folders. If it finds several, choose the one to
+update. The folder picker also accepts a renamed installation. For a copy in
+either location, the wizard offers to copy it to the current user's Programs
+folder (normally `%LOCALAPPDATA%\Programs\Red Alert 2 Recomp`). Close the
+game before accepting. Your saves, mods and built game are copied, the old
+folder stays as a backup, and the updater switches to the new folder. Build
+caches containing paths to the old folder are regenerated on the next build.
+
+For a built game you can also select Desktop and Start menu shortcuts. The
+wizard checks personal and shared shortcuts by target, including shortcuts
+inside Start menu subfolders. Choose **Continue here** to keep updating in the
+selected folder. You can reopen the dialog from the update screen.
+
+Recomp chooses the initial battlefield resolution at game startup from the monitor
+size, available system memory and CPU core count. It defaults to sharp scaling
+and fullscreen. Use **F10 → Game resolution → Automatic (recommended)** to
+follow monitor changes, or choose a fixed size in F10. A fixed resolution, filter
+or window setting takes priority. For base Red Alert 2, restart after changing
+the resolution. In the updater the same overrides are under **Advanced display
+options**, collapsed by default. The CnCNet section checks for Yuri’s Revenge files and links to the official
+client setup. The external client handles CnCNet matches.
+
+For the graphical CD installer and updater, download the Windows x64 or
+Linux x86-64 ZIP under [Releases](https://github.com/BTobben/redalert2-recomp/releases).
+The [illustrated installation and update guide](docs/installeren-en-updaten.md)
+(Nederlands) covers both flows.
+
+The graphical setup lives in `launcher/cdsetup`. Build the installer from
+sources with Go 1.22 or later. Run the matching command from that directory
+and open the resulting executable in the repository root.
+
+```sh
+# Linux x86-64
+CGO_ENABLED=0 go build -o ../../RedAlert2-Setup-Linux .
+# Windows x64, from PowerShell
+go build -ldflags="-H=windowsgui" -o ../../RedAlert2-Setup.exe .
+```
+
+The graphical installer and updater prepare a local HD artwork pack after a
+successful build. They read supported artwork from the installed game directory,
+including game files extracted from CD or disc images. The automatic path
+recognizes PCX and PNG images and indexed SHP frames, including UI artwork, in
+supported MIX archives. Recomp reuses a complete pack when the sources and the
+artwork recipes match.
+
+The automatic method uses Real-ESRGAN for colour images when it detects a
+discrete Vulkan GPU and uses the offline 2× Edge2x filter on other systems or if
+Vulkan processing fails. The CPU prepares indexed SHP frames so their palette
+indices, transparency and frame placement are preserved. **Advanced settings →
+Prepare HD artwork** allows a different method, an optional custom PNG folder,
+or skipping preparation.
+
+Generated game artwork lives under `hd-textures/game-artwork/`. At install
+time Recomp saves the changed 2× sprite pixels and their corner masks. It
+also generates the 1× Smooth layer for menu backgrounds and other supported
+images. The game loads those results on demand and applies the current team
+colours, placement and background when drawing. Legacy artwork packs can
+still be loaded. Terrain templates and video have their own rendering paths.
+
+The source setup scripts run the same preparation for Red Alert 2 when the
+installer or Go 1.22 is available. To prepare it separately from compiling
+the game, run the installer with `--prepare-hd PATH`, where `PATH` is the
+Recomp directory that contains `game/`. Use `--hd-method cpu` to select
+offline CPU preparation. Set `RA2_HD_METHOD=off` to skip this step in
+the source setup scripts.
+
+Custom PNG exports remain in `hd-textures/` and are independent of matching
+original game assets. Both directories stay local and are excluded from Git.
+For a rendering comparison, launch the game with `RA2_HD_ARTWORK=0` in its
+environment.
+
+The same CD setup is available from the command line.
+
+The source setup can prepare base **Red Alert 2** from the original English
+Allied and Soviet CDs. Give it two mounted drive roots, two extracted disc
+folders, or ISO/MDF images in any mix. An MDS is accepted alongside its MDF.
+Use a fresh Recomp folder so the setup can create its own `game/` directory.
+7-Zip is used to extract the CD files. Setup downloads and verifies Westwood's
+English 1.006 update, applies it, then runs the regular Recomp build.
+
+On Windows, open an Administrator PowerShell in the Recomp folder. The update
+needs permission to set a temporary installation path, which setup restores
+afterward.
+
+```powershell
+.\Setup.cmd -Cd1 D: -Cd2 "C:\Images\Soviet.iso"
+```
+
+On x86-64 Linux, install 7-Zip, Wine, Xvfb (including `xvfb-run` and `xauth`),
+`xwininfo`, and the 64-bit SDL2, SDL2_ttf and FFmpeg development libraries.
+Wine runs the original updater in a temporary environment. The resulting
+64-bit game runs natively on Linux.
+
+```sh
+./setup.sh --cd1 "/media/Allied" --cd2 "/path/to/Soviet.mdf"
+```
+
+To supply the official English `RA21006EN.EXE` from disk, add
+`-CdPatch PATH` on Windows or `--cd-patch PATH` on Linux. After the build,
+the setup leaves a **Red Alert 2 (recomp)** launcher in the Recomp folder.
 
 In the game: F10 settings, F11 fullscreen, F12 scaling, F9 mods at the main
 menu (Linux and macOS). On a Mac hold fn for the F keys, and use Option+Return
