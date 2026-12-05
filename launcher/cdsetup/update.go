@@ -22,11 +22,18 @@ type change struct {
 
 func readChange(root, name string) (change, error) {
 	c := change{path: filepath.Join(root, name), mode: 0644}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(c.path))
+	// Windows can expand an 8.3 alias or restore the case of the root path.
+	// Canonicalize that root before checking for redirected child folders.
+	canonicalRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return c, err
 	}
-	if parent != filepath.Dir(c.path) {
+	expectedParent := filepath.Dir(filepath.Join(canonicalRoot, name))
+	parent, err := filepath.EvalSymlinks(expectedParent)
+	if err != nil {
+		return c, err
+	}
+	if parent != expectedParent && (runtime.GOOS != "windows" || !strings.EqualFold(parent, expectedParent)) {
 		return c, fmt.Errorf("Linked folder: %s", name)
 	}
 	info, err := os.Lstat(c.path)

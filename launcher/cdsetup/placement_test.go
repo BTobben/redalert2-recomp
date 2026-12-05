@@ -21,7 +21,11 @@ func TestPlacementCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if found := discoverInstalls(root, downloads); len(found) != 1 || found[0] != root {
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found := discoverInstalls(root, downloads); len(found) != 1 || found[0] != canonicalRoot {
 		t.Fatal(found)
 	}
 	if !below(downloads, root) || below(downloads, downloads) || below(downloads, downloads+"-old") {

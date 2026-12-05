@@ -86,3 +86,14 @@ func TestUpdateRestoresAfterWriteFailure(t *testing.T) {
 		t.Fatal("rollback", err, string(got))
 	}
 }
+
+func TestReadChangeRejectsRedirectedChildOfCanonicalRoot(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	target := filepath.Join(root, "build-game")
+	if err := os.Symlink(other, target); err != nil {
+		t.Skipf("directory symlinks are unavailable: %v", err)
+	}
+	if _, err := readChange(root, filepath.Join("build-game", "ra2.ini")); err == nil {
+		t.Fatal("accepted a redirected build folder")
+	}
+}
