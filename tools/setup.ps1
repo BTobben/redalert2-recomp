@@ -10,7 +10,9 @@
 # setup.log. -Yes installs what is missing without asking; -Game (or -GameDir)
 # is the install to copy, found in Steam or the EA App when not given.
 # RECOMP_LAUNCHER=1 (the recomp launcher) skips the "Press Enter" at the end.
-param([switch]$Force, [switch]$Yes, [Alias('GameDir')][string]$Game = "", [ValidateSet('both', 'yr', 'ra2')][string]$Games = 'both')
+# -Cd1 and -Cd2 instead prepare the base game from mounted CDs or images.
+param([switch]$Force, [switch]$Yes, [Alias('GameDir')][string]$Game = "", [ValidateSet('both', 'yr', 'ra2')][string]$Games = 'both',
+      [string]$Cd1 = "", [string]$Cd2 = "", [string]$CdPatch = "")
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -22,7 +24,15 @@ $Toolkit = if ($env:PCRECOMP) { $env:PCRECOMP }
   else { Join-Path $Parent 'pcrecomp' }
 $T = Join-Path $Toolkit 'tools'
 $Log = Join-Path $Root 'setup.log'
+$CdSetup = [bool]($Cd1 -or $Cd2 -or $CdPatch)
+if ($CdSetup) {
+  if (-not ($Cd1 -and $Cd2) -or $Game -or $Games -eq 'yr') {
+    throw 'Give -Cd1 and -Cd2 for base Red Alert 2. Use -CdPatch for a local official update.'
+  }
+  $Games = 'ra2'
+}
 Set-Location $Root
+if ((Test-Path 'game\.recomp-cd.json') -and $Games -eq 'both') { $Games = 'ra2' }
 $Targets = @(
   @{ Key = 'yr'; Name = "Yuri's Revenge"; Exe = 'gamemd.exe'; Target = 'gamemd'; Work = 'work'; Gen = 'src\recomp\gen'; Build = 'build' },
   @{ Key = 'ra2'; Name = 'Red Alert 2'; Exe = 'game.exe'; Target = 'game'; Work = 'work\game'; Gen = 'src\recomp\gen_game'; Build = 'build-game' }
@@ -69,10 +79,14 @@ function Run($what, [string[]]$cmd) {
   if ($code -ne 0) { Fail "$what failed (exit code $code)." }
 }
 
-Clear-Host
+if (-not $env:RECOMP_LAUNCHER) { Clear-Host }
 Say "Red Alert 2 and Yuri's Revenge - static recompilation setup" 'White'
 Say "Building: $(($Targets | ForEach-Object { $_.Name }) -join ' and ')"
-Say "You need your installed copy of Red Alert 2 and Yuri's Revenge (the Steam build) and about 6 GB free."
+if ($CdSetup -or (Test-Path 'game\.recomp-cd.json')) {
+  Say "Using the original English Red Alert 2 retail discs. The first build needs about 6 GB free."
+} else {
+  Say "You need your installed copy of Red Alert 2 and Yuri's Revenge (the Steam build) and about 6 GB free."
+}
 Say "The function catalog, the lift and the build take 30 to 60 minutes per game, once."
 
 # ---------------------------------------------------------------- tools
@@ -110,8 +124,25 @@ if ((Exec ($pyargs + @('-c', 'import pefile, capstone'))) -ne 0) {
   Run "Installing pefile and capstone" ($pyargs + @('-m', 'pip', 'install', '--user', 'pefile', 'capstone'))
 }
 
+if ($CdSetup) {
+  $sevenZip = $pyargs + @('-c', "import sys; sys.path.insert(0, 'tools'); import cd_install; cd_install.find_7zip()")
+  if ((Exec $sevenZip) -ne 0) {
+    if (-not (Ask "  Install 7-Zip now (winget) to read the retail CDs?")) { Fail "7-Zip is required for CD setup." }
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Fail "winget is missing. Install 7-Zip, then run setup again." }
+    Exec @('winget', 'install', '-e', '--id', '7zip.7zip', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity') | Out-Null
+    Refresh-Path
+    if ((Exec $sevenZip) -ne 0) { Fail "7-Zip could not be located after installation. Install 7-Zip, then run setup again." }
+  }
+}
+
 if (-not (Test-Path (Join-Path $T 'lift\lift32.py'))) {
   Say "  The pcrecomp toolkit is not beside this folder ($Toolkit)."
+  if ($CdSetup -and -not (Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    if (Ask "  Install Git for Windows now (winget) to download pcrecomp?") {
+      Exec @('winget', 'install', '-e', '--id', 'Git.Git', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity') | Out-Null
+      Refresh-Path
+    }
+  }
   if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail "git is needed to fetch pcrecomp. Install Git for Windows, then run Setup.cmd again." }
   if (-not (Ask "  Download it now (git, about 20 MB)?")) { Fail "pcrecomp is required at $Toolkit." }
   Run "Cloning pcrecomp" @('git', 'clone', '--depth', '1', 'https://github.com/sp00nznet/pcrecomp', $Toolkit)
@@ -186,7 +217,17 @@ function Find-EA {
   return ""
 }
 
-if ((Is-Install 'game') -and -not $Force) {
+if ($CdSetup) {
+  $cdArgs = @('tools\cd_install.py', '--cd1', $Cd1, '--cd2', $Cd2, '--output', (Join-Path $Root 'game'))
+  if ($CdPatch) { $cdArgs += @('--patch', $CdPatch) }
+  $pythonArgs = @($pyargs | Select-Object -Skip 1) + $cdArgs
+  $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    & $pyargs[0] @pythonArgs
+    $code = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $old }
+  if ($code -ne 0) { Fail 'could not prepare the CD files.' }
+} elseif ((Is-Install 'game') -and ((-not $Force) -or (Test-Path 'game\.recomp-cd.json'))) {
   Say "  Already in game\ (skipping)."
 } else {
   $Game = $Game.Trim('"', ' ')
@@ -217,14 +258,23 @@ foreach ($g in $Targets) {
   $exe = "game\$($g.Exe)"
   Step $n "$($g.Name): analysing $($g.Exe) (seconds)"; $n++
   New-Item -ItemType Directory -Force $g.Work | Out-Null
-  if ((Test-Path "$($g.Work)\rtti_seeds.json") -and -not $Force) { Say "  Already done (skipping)." }
+  $RebuildCatalog = $Force
+  $CdTarget = $g.Key -eq 'ra2' -and (Test-Path 'game\.recomp-cd.json')
+  if ($CdTarget) {
+    $cdStamp = Join-Path $g.Work 'cd-source.sha256'
+    $cdHash = (Get-FileHash -LiteralPath 'game\game.exe' -Algorithm SHA256).Hash
+    $previousHash = if (Test-Path -LiteralPath $cdStamp) { (Get-Content -LiteralPath $cdStamp -Raw).Trim() }
+    $RebuildCatalog = $Force -or $previousHash -ne $cdHash
+    if ($RebuildCatalog -and (Test-Path -LiteralPath $cdStamp)) { Remove-Item -LiteralPath $cdStamp }
+  }
+  if ((Test-Path "$($g.Work)\rtti_seeds.json") -and -not $RebuildCatalog) { Say "  Already done (skipping)." }
   else {
     Run "Headers and imports" ($pyargs + @("$T\pe\pe_analyze.py", $exe, '--json', "$($g.Work)\pe_analysis.json"))
     Run "C++ classes from RTTI" ($pyargs + @("$T\cpp\rtti.py", $exe, '-o', "$($g.Work)\rtti.json", '--seeds', "$($g.Work)\rtti_seeds.json"))
   }
 
   Step $n "$($g.Name): finding every function (about 15 minutes, once)"; $n++
-  if ((Test-Path "$($g.Work)\functions.json") -and -not $Force) { Say "  Already done (skipping)." }
+  if ((Test-Path "$($g.Work)\functions.json") -and -not $RebuildCatalog) { Say "  Already done (skipping)." }
   else {
     Run "Disassembling" ($pyargs + @("$T\disasm\disasm32.py", $exe, '-o', "$($g.Work)\functions.json", '--seed-functions', "$($g.Work)\rtti_seeds.json"))
   }
@@ -233,11 +283,13 @@ foreach ($g in $Targets) {
   # A lift made by an older lifter (or older patches) is made again
   # (run_lift.py --check).
   $env:PCRECOMP = $Toolkit
-  if ((Test-Path "$($g.Gen)\recomp_dispatch.c") -and -not $Force -and
+  if ((Test-Path "$($g.Gen)\recomp_dispatch.c") -and -not $RebuildCatalog -and
       (Exec ($pyargs + @('run_lift.py', '--target', $g.Target, '--check'))) -eq 0) { Say "  Already done (skipping)." }
   else {
     Run "Lifting" ($pyargs + @('run_lift.py', '--all', '--target', $g.Target))
   }
+
+  if ($CdTarget) { Set-Content -LiteralPath $cdStamp -Value $cdHash -Encoding ASCII }
 
   Step $n "$($g.Name): building $($g.Build)\ra2.exe (10 to 30 minutes)"; $n++
   # Always: the build only compiles what changed (seconds when nothing did),
@@ -245,6 +297,21 @@ foreach ($g in $Targets) {
   $env:BUILD_DIR = $g.Build; $env:CMAKE_ARGS = "-DRA2_TARGET=$($g.Target)"
   $buildCmd = Join-Path $Root 'build.cmd'
   Run "Compiling" @('cmd', '/c', ('call "' + $buildCmd + '"'))
+}
+
+if (($Targets | Where-Object { $_.Target -eq 'game' }) -and $env:RECOMP_LAUNCHER -ne '1' -and $env:RA2_HD_METHOD -ne 'off') {
+  $method = if ($env:RA2_HD_METHOD) { $env:RA2_HD_METHOD } else { 'auto' }
+  Say "Preparing local HD artwork"
+  $installer = Join-Path $Root 'RedAlert2-Setup.exe'
+  if (Get-Command go -ErrorAction SilentlyContinue) {
+    $result = Exec @('go', '-C', (Join-Path $Root 'launcher/cdsetup'), 'run', '.', '--prepare-hd', $Root, '--hd-method', $method)
+  } elseif (Test-Path -LiteralPath $installer -PathType Leaf) {
+    $result = Exec @($installer, '--prepare-hd', $Root, '--hd-method', $method)
+  } else {
+    $result = 0
+    Say "The Recomp installer or Go 1.22 is needed to prepare the optional HD artwork."
+  }
+  if ($result -ne 0) { Say "HD artwork preparation did not finish. You can retry it with the installer." 'Yellow' }
 }
 
 # ---------------------------------------------------------------- shortcuts
@@ -264,3 +331,4 @@ $names = ($Targets | ForEach-Object { "'$($_.Name) (recomp).cmd'" }) -join ' or 
 Say "Done. Double-click $names to play." 'Green'
 Say "F10 opens the settings (scaling, fullscreen, HD vehicles, the game's resolution)."
 Pause-End
+exit 0

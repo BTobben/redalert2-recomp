@@ -13,6 +13,8 @@ void hdvox_configure(int on, const char* dump_dir);
  * frames (issue #34); ra2_vox_scale answers the scale asked for. */
 int  ra2_vox_scale(void);
 void ra2_vox_set_scale(int n);
+int  ra2_vox_mode(void);
+void ra2_vox_set_mode(int index);
 /* ra2_vox_hd_on: the machinery, and the game's voxel caches off (the lift's
  * patches read it); ra2_vox_hd_show: the player's switch (F10). The
  * presenter keeps the first on for the whole run, so the caches never fill:
@@ -40,5 +42,6 @@ int  hdvox_compose(const uint8_t* frame16, int pitch, int w, int h, uint32_t* ou
  * transparent. *dx..*dh get the Nx sub-rect that changed since the last call
  * (upload only that). Returns the scale N (2 or 3) if HD is live -- draw the
  * Nw x Nh overlay over the scaled 1x base -- or 0 for none. */
-int hdvox_overlay(const uint8_t* frame16, int pitch, int w, int h, uint32_t* ov, int n,
+/* single_sample uses only the center subpixel when the output is 1:1. */
+int hdvox_overlay(const uint8_t* frame16, int pitch, int w, int h, uint32_t* ov, int n, int single_sample,
                   int* dx, int* dy, int* dw, int* dh);

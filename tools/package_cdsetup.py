@@ -1,0 +1,99 @@
+"""Build and package the graphical Red Alert 2 installer from a Git commit."""
+
+import argparse
+import hashlib
+import io
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE_DIR = "redalert2-recomp/"
+INSTALLERS = {"linux": "RedAlert2-Setup-Linux", "windows": "RedAlert2-Setup.exe"}
+LOCAL_DIRS = {"game", "hd-textures", "build", "build-game", "build-linux64-game", "work"}
+LOCAL_SUFFIXES = {".exe", ".dll", ".mix", ".iso", ".mdf", ".mds", ".sav", ".cab"}
+
+
+def source_archive():
+    return subprocess.check_output(["git", "archive", "--format=zip", "HEAD"], cwd=ROOT)
+
+
+def valid_sources(archive):
+    release = archive.read("launcher/cdsetup/release.go").decode()
+    files = release.split("var updateFiles", 1)[1].split("\n}", 1)[0]
+    entries = re.findall(r'\{"([^"]+)", "[0-9a-f]*", "([0-9a-f]{64})"\}', files)
+    if not entries:
+        raise ValueError("The updater has no source fingerprints.")
+    for name, signature in entries:
+        data = archive.read(name).replace(b"\r\n", b"\n")
+        if hashlib.sha256(data).hexdigest() != signature:
+            raise ValueError(f"Updater fingerprint disagrees with the committed source: {name}")
+    for name in archive.namelist():
+        path = PurePosixPath(name)
+        if path.parts[0] in LOCAL_DIRS or path.suffix.lower() in LOCAL_SUFFIXES:
+            raise ValueError(f"Local game or build file in source archive: {name}")
+        if path.parts[:3] in (("src", "recomp", "gen"), ("src", "recomp", "gen_game")):
+            raise ValueError(f"Generated game code in source archive: {name}")
+
+
+def package(archive, platform, binary, target):
+    with ZipFile(target, "w", ZIP_DEFLATED) as result:
+        for entry in archive.infolist():
+            data = archive.read(entry)
+            if PurePosixPath(entry.filename).suffix in {".cmd", ".bat", ".ps1"}:
+                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            entry.filename = PACKAGE_DIR + entry.filename
+            entry.compress_type = ZIP_DEFLATED
+            result.writestr(entry, data)
+        result.write(binary, PACKAGE_DIR + INSTALLERS[platform])
+    with ZipFile(target) as result:
+        if result.testzip() is not None:
+            raise ValueError(f"Corrupt output archive: {target}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", required=True, help="version in the archive filename")
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.version):
+        parser.error("Use a version with letters, numbers, dots, underscores or dashes.")
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    source = source_archive()
+    with tempfile.TemporaryDirectory(dir=out) as name, ZipFile(io.BytesIO(source)) as archive:
+        temp = Path(name)
+        valid_sources(archive)
+        # Build every byte of the installer from the same commit that ships beside it.
+        archive.extractall(temp / "source")
+        assets = []
+        for platform, executable in INSTALLERS.items():
+            binary = temp / executable
+            flags = "-s -w" + (" -H=windowsgui" if platform == "windows" else "")
+            env = dict(os.environ, GOOS=platform, GOARCH="amd64", CGO_ENABLED="0")
+            subprocess.run(
+                ["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags", flags, "-o", str(binary), "."],
+                cwd=temp / "source" / "launcher" / "cdsetup",
+                env=env,
+                check=True,
+            )
+            binary.chmod(0o755)
+            filename = f"RA2-Recomp-Setup-{args.version}-{platform}-x64.zip"
+            with ZipFile(io.BytesIO(source)) as package_source:
+                package(package_source, platform, binary, temp / filename)
+            assets.append(filename)
+        checksums = []
+        for name in assets:
+            path = temp / name
+            checksums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n")
+            path.replace(out / name)
+            print(out / name)
+        (temp / "SHA256SUMS.txt").write_text("".join(checksums), encoding="ascii", newline="\n")
+        (temp / "SHA256SUMS.txt").replace(out / "SHA256SUMS.txt")
+
+
+if __name__ == "__main__":
+    main()

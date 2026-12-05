@@ -1,0 +1,399 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+type change struct {
+	path          string
+	before, after []byte
+	mode          os.FileMode
+	exists        bool
+}
+
+func readChange(root, name string) (change, error) {
+	c := change{path: filepath.Join(root, name), mode: 0644}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(c.path))
+	if err != nil {
+		return c, err
+	}
+	if parent != filepath.Dir(c.path) {
+		return c, fmt.Errorf("Linked folder: %s", name)
+	}
+	info, err := os.Lstat(c.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 8<<20 {
+		return c, fmt.Errorf("Unexpected file: %s", name)
+	}
+	c.exists = true
+	c.mode = info.Mode().Perm()
+	c.before, err = os.ReadFile(c.path)
+	return c, err
+}
+
+func sourceHash(b []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))))
+}
+
+func sourceChanges(bundle, root string) ([]change, error) {
+	var changes []change
+	for _, f := range updateFiles {
+		c, err := readChange(root, f.path)
+		if err != nil {
+			return nil, err
+		}
+		previous := sourceHash(c.before)
+		if previous == f.release {
+			continue
+		}
+		compatible := !c.exists && f.base == ""
+		if c.exists {
+			compatible = previous == f.base
+			for _, known := range previousSources[f.path] {
+				compatible = compatible || previous == known
+			}
+		}
+		if !compatible {
+			return nil, fmt.Errorf("Versieconflict in %s", f.path)
+		}
+		c.after, err = os.ReadFile(filepath.Join(bundle, f.path))
+		if err != nil || sourceHash(c.after) != f.release {
+			return nil, fmt.Errorf("Onvolledig installatiepakket: %s", f.path)
+		}
+		changes = append(changes, c)
+	}
+	return changes, nil
+}
+
+func replaceFile(path string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".ra2-update-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Chmod(mode)
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// Keep the original contents in a per-operation backup before changing any file.
+func applyChanges(root string, changes []change) (string, error) {
+	if len(changes) == 0 {
+		return "", nil
+	}
+	backup, err := os.MkdirTemp(root, "recomp-backup-")
+	if err != nil {
+		return "", err
+	}
+	for _, c := range changes {
+		if !c.exists {
+			continue
+		}
+		name, err := filepath.Rel(root, c.path)
+		if err != nil {
+			return backup, err
+		}
+		dest := filepath.Join(backup, name)
+		if err = os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return backup, err
+		}
+		if err = os.WriteFile(dest, c.before, c.mode); err != nil {
+			return backup, err
+		}
+	}
+	for i, c := range changes {
+		if err = replaceFile(c.path, c.after, c.mode); err != nil {
+			for j := i - 1; j >= 0; j-- {
+				old := changes[j]
+				if old.exists {
+					err = errors.Join(err, replaceFile(old.path, old.before, old.mode))
+				} else {
+					err = errors.Join(err, os.Remove(old.path))
+				}
+			}
+			return backup, fmt.Errorf("%w (backup: %s)", err, backup)
+		}
+	}
+	return backup, nil
+}
+
+// Preserve unrelated settings, legacy single-byte text, comments and line endings.
+func setINI(b []byte, section, key, value string) []byte {
+	eol := "\n"
+	if bytes.Contains(b, []byte("\r\n")) {
+		eol = "\r\n"
+	}
+	text := strings.TrimPrefix(string(b), "\xef\xbb\xbf")
+	bom := string(b[:len(b)-len(text)])
+	lines := strings.Split(strings.TrimSuffix(text, eol), eol)
+	if len(text) == 0 {
+		lines = nil
+	}
+	active, found := false, false
+	insert := -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			active = strings.EqualFold(trimmed, "["+section+"]")
+			if active {
+				insert = i + 1
+			}
+		} else if active {
+			insert = i + 1
+			k, _, ok := strings.Cut(trimmed, "=")
+			if ok && strings.EqualFold(strings.TrimSpace(k), key) {
+				lines[i] = key + "=" + value
+				found = true
+			}
+		}
+	}
+	if !found {
+		entry := key + "=" + value
+		if insert < 0 {
+			lines = append(lines, "["+section+"]", entry)
+		} else {
+			lines = append(lines, "")
+			copy(lines[insert+1:], lines[insert:])
+			lines[insert] = entry
+		}
+	}
+	return []byte(bom + strings.Join(lines, eol) + eol)
+}
+
+func selectedRoot(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", errors.New("Vul een volledig pad naar de installatiemap in.")
+	}
+	root := filepath.Clean(path)
+	if strings.EqualFold(filepath.Base(root), "game") && regularFile(filepath.Join(root, "game.exe")) {
+		root = filepath.Dir(root)
+	}
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil || !regularFile(filepath.Join(root, "run_lift.py")) || !regularFile(filepath.Join(root, "game", "game.exe")) {
+		return "", errors.New("Hier is geen Recomp-installatie met game/game.exe gevonden.")
+	}
+	return root, nil
+}
+
+func hostPath(root string) string {
+	if runtime.GOOS == "linux" && !regularFile(filepath.Join(root, gameExecutable)) && regularFile(filepath.Join(root, "build-linux-game", "ra2")) {
+		return filepath.Join(root, "build-linux-game", "ra2")
+	}
+	return filepath.Join(root, gameExecutable)
+}
+
+// Both hosts use sharp when the presenter has no saved filter.
+func activeScale(root string) string {
+	name := filepath.Join(filepath.Base(filepath.Dir(hostPath(root))), "ra2.ini")
+	c, err := readChange(root, name)
+	if err != nil {
+		return "sharp"
+	}
+	active := false
+	scale := "sharp"
+	for _, line := range strings.Split(strings.TrimPrefix(string(c.before), "\ufeff"), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			active = strings.EqualFold(line, "[present]")
+		} else if key, val, ok := strings.Cut(line, "="); active && ok && strings.EqualFold(strings.TrimSpace(key), "scale") {
+			switch v := strings.ToLower(strings.TrimSpace(val)); v {
+			case "sharp", "smooth", "nearest", "integer", "crt":
+				scale = v
+			}
+		}
+	}
+	return scale
+}
+
+type updateRequest struct {
+	Path, Resolution, Scale, Window string
+	hdRequest
+	External bool
+}
+
+func displayChanges(root string, q updateRequest) ([]change, error) {
+	var changes []change
+	if q.External && (runtime.GOOS != "windows" || q.Window != "0" || q.Resolution != "1280x720") {
+		return nil, errors.New("Invalid Windows capture preset")
+	}
+	if q.Resolution != "" {
+		switch q.Resolution {
+		case "auto", "800x600", "1280x720", "1920x1080", "2560x1080", "2560x1440", "3440x1440":
+		default:
+			return nil, errors.New("Unknown resolution")
+		}
+		game := filepath.Join(root, "game")
+		entries, err := os.ReadDir(game)
+		if err != nil {
+			return nil, err
+		}
+		file := "ra2.ini"
+		for _, e := range entries {
+			if strings.EqualFold(e.Name(), file) {
+				file = e.Name()
+				break
+			}
+		}
+		actualGame, err := filepath.EvalSymlinks(game)
+		if err != nil {
+			return nil, err
+		}
+		c, err := readChange(actualGame, file)
+		// Keep backups under the selected Recomp root even when setup linked game/.
+		c.path = filepath.Join(game, file)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.IndexByte(c.before, 0) >= 0 {
+			return nil, errors.New("Dit INI-bestand heeft een niet-ondersteunde tekstcodering.")
+		}
+		if q.Resolution == "auto" {
+			c.after = setINI(c.before, "Video", "RecompAutoSize", "auto")
+		} else {
+			w, h, _ := strings.Cut(q.Resolution, "x")
+			c.after = setINI(c.before, "Video", "ScreenWidth", w)
+			c.after = setINI(c.after, "Video", "ScreenHeight", h)
+			c.after = setINI(c.after, "Video", "AllowHiResModes", "yes")
+			c.after = setINI(c.after, "Video", "RecompAutoSize", "manual")
+		}
+		if !bytes.Equal(c.after, c.before) {
+			changes = append(changes, c)
+		}
+	}
+	if q.Scale != "" || q.Window != "" {
+		host := hostPath(root)
+		if !regularFile(host) {
+			return nil, errors.New("Bouw Recomp eerst om de beeldmodus te kiezen.")
+		}
+		c, err := readChange(root, filepath.Join(filepath.Base(filepath.Dir(host)), "ra2.ini"))
+		if err != nil {
+			return nil, err
+		}
+		if bytes.IndexByte(c.before, 0) >= 0 {
+			return nil, errors.New("Dit INI-bestand heeft een niet-ondersteunde tekstcodering.")
+		}
+		c.after = c.before
+		if q.Scale != "" {
+			switch q.Scale {
+			case "sharp", "smooth", "nearest", "integer", "crt":
+			default:
+				return nil, errors.New("Unknown filter")
+			}
+			c.after = setINI(c.after, "present", "scale", q.Scale)
+		}
+		if q.Window != "" {
+			if q.Window != "0" && q.Window != "1" {
+				return nil, errors.New("Unknown window mode")
+			}
+			c.after = setINI(c.after, "present", "fullscreen", q.Window)
+			if q.External {
+				c.after = setINI(c.after, "present", "window", "center720")
+			}
+		}
+		if !bytes.Equal(c.after, c.before) {
+			changes = append(changes, c)
+		}
+	}
+	return changes, nil
+}
+
+func (a *installer) updateAPI(w http.ResponseWriter, r *http.Request, action string) {
+	var q updateRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&q); err != nil {
+		reject(w, 400, "Invalid request")
+		return
+	}
+	root, err := selectedRoot(q.Path)
+	if err != nil {
+		reject(w, 400, err.Error())
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing || a.picking || a.state.Status == "running" {
+		reject(w, 409, "Wacht tot de huidige actie is afgerond.")
+		return
+	}
+	if action == "api/location" {
+		plan, issue := sourceChanges(a.root, root)
+		result := map[string]any{"path": root, "playable": regularFile(hostPath(root)), "count": len(plan), "yuri": regularFile(filepath.Join(root, "game", "gamemd.exe")) && regularFile(filepath.Join(root, "game", "ra2md.mix"))}
+		result["scale"] = activeScale(root)
+		if runtime.GOOS == "windows" {
+			result["windowsHost"] = hostPath(root)
+		}
+		if actual, err := filepath.EvalSymlinks(filepath.Join(root, "game")); err == nil && actual != filepath.Join(root, "game") {
+			result["linkedGame"] = actual
+		}
+		options, placementErr := inspectPlacement(root)
+		if placementErr != nil {
+			result["placementError"] = placementErr.Error()
+		}
+		if options != nil {
+			result["placement"] = options
+		}
+		if issue != nil {
+			result["conflict"] = issue.Error()
+		}
+		reply(w, 200, result)
+		return
+	}
+	release, err := reserveBuild(root)
+	if err != nil {
+		reject(w, 409, err.Error())
+		return
+	}
+	if action == "api/display" {
+		defer release()
+		plan, err := displayChanges(root, q)
+		if err != nil {
+			reject(w, 400, err.Error())
+			return
+		}
+		backup, err := applyChanges(root, plan)
+		if err != nil {
+			reject(w, 500, err.Error())
+			return
+		}
+		reply(w, 200, map[string]string{"backup": backup})
+		return
+	}
+	hd, err := q.hdRequest.checked()
+	if err != nil {
+		release()
+		reject(w, 400, err.Error())
+		return
+	}
+	plan, err := sourceChanges(a.root, root)
+	if err != nil {
+		release()
+		reject(w, 409, err.Error())
+		return
+	}
+	backup, err := applyChanges(root, plan)
+	if err != nil {
+		release()
+		reject(w, 500, err.Error())
+		return
+	}
+	a.beginBuild(root, nil, "", release, true, backup, hd)
+	reply(w, 202, a.state)
+}

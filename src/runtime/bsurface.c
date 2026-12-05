@@ -51,3 +51,18 @@ int ra2_bsurf_getpixel(uint32_t self, uint32_t pt, uint32_t *out) {
     *out = bpp == 2 ? (uint32_t)G16(addr) : (uint32_t)G8(addr);
     return 1;
 }
+
+#ifdef RA2_TARGET_GAME
+/* The folded HUD uses a fixed-size strip with a separate right cap. Continue
+ * the existing metal rows only in the uncovered part of the 16-bit surface. */
+void ra2_extend_closed_bar(uint32_t pixels, int pitch, int width, int height,
+                           int left, int right, int top, int rows) {
+    if (left <= 0 || left >= right || right > width || pitch < 2 * right ||
+        top < 0 || rows <= 0 || top >= height || rows > height - top) return;
+    for (int y = top; y < top + rows; ++y) {
+        uint16_t *row = GUEST_PTR(pixels + y * pitch);
+        uint16_t edge = row[left - 1];
+        for (int x = left; x < right; ++x) row[x] = edge;
+    }
+}
+#endif

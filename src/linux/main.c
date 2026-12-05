@@ -16,6 +16,8 @@
  * the image goes at its own address in it.
  */
 #define _GNU_SOURCE
+#include <errno.h>
+#include <time.h>
 #include <stdint.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -40,6 +42,10 @@ extern const uint32_t ra2_entry_va;   /* recomp_dispatch.c */
 static int g_debuglog, g_headless, g_fullscreen = -1;   /* -1: as ra2.ini says */
 static const char *g_scale;
 static const char *g_mod;              /* --mod NAME */
+#if defined(__linux__) && defined(RA2_TARGET_GAME) && !defined(__EMSCRIPTEN__)
+#include "motion.h"
+#define RA2_LINUX_MOTION 1
+#endif
 static unsigned g_watchdog_s;
 unsigned ra2_clip_rounds;              /* the line clipper's round cap (run_lift.py clip_line_patches) */
 
@@ -53,9 +59,18 @@ int  script_arg(int argc, char **argv, int i);   /* script.c */
 int  script_active(void);
 void script_log_line(const char *line);
 void script_start(void);
+int menu_zoom(void);
+void menu_load_zoom(int);
 void menu_start(void (*save)(void));             /* menu.c: F10 */
 
 void ra2_hook_debuglog(void) {
+#if RA2_LINUX_MOTION
+    /* RA2 1.006 has built its stock command table at this startup message. */
+    if (MEM32(g_esp + 4) == 0x007DB5B8u) {
+        extern void menu_zoom_commands_init(void);
+        menu_zoom_commands_init();
+    }
+#endif
     if (g_debuglog || script_active()) {
         char buf[1024];
         hle_guest_format(buf, sizeof buf, (const char *)hle_ptr(MEM32(g_esp + 4)), g_esp + 8);
@@ -66,25 +81,88 @@ void ra2_hook_debuglog(void) {
     g_esp += 4;                        /* ret */
 }
 
+#ifdef RA2_TARGET_GAME
+/* Use wall time at Fastest. Keep the cap above the game's nominal 60 Hz
+ * timed setting, and give the sound and other guest threads the wait. */
+void ra2_limit_battle_ticks(int uncapped) {
+    static uint64_t next;
+    if (!uncapped) {
+        next = 0;
+        return;
+    }
+    uint64_t now = SDL_GetPerformanceCounter();
+    uint64_t frequency = SDL_GetPerformanceFrequency();
+    uint64_t interval = (frequency + 59) / 60;
+    if (next > now && next - now <= interval) {
+        struct timespec wait = {0, (long)((next - now) * UINT64_C(1000000000) / frequency)};
+        hle_block_begin();
+        while (nanosleep(&wait, &wait) != 0 && errno == EINTR) {}
+        hle_block_end();
+        now = SDL_GetPerformanceCounter();
+    }
+    /* Preserve cadence across ordinary sleep jitter. Start a new schedule
+     * after a pause or delayed tick rather than catching up in a burst. */
+    next = next && now >= next && now - next < interval / 4 ? next + interval : now + interval;
+}
+#endif
+
 /* HD voxels (src/runtime/hdvox.c): the lift's patches call it, and the
  * presenter shows its 2x picture. */
 #include "hdvox.h"
+#include "hdart.h"
 #include "mods.h"
-static int compose_hd(const uint8_t *px16, int pitch, int w, int h, uint32_t *out) {
-    /* The presenter's fallback (a frame the overlay has nothing for, before HD
-     * is live) is its old full 2x compose: its buffer and texture are 2w x 2h.
-     * At 3x the compose would write past them (a crash at startup with
-     * hdvoxels=3 in ra2.ini), so it stays out and the presenter scales the 1x
-     * picture on the GPU, which shows the same: no unit is at HD yet. */
-    if (!ra2_vox_hd_on || !ra2_vox_hd_show || ra2_vox_scale() != 2) return 0;
-    return hdvox_compose(px16, pitch, w, h, out, 2);
+#if defined(RA2_TARGET_GAME) && !defined(__EMSCRIPTEN__)
+static recomp_func_t bink_copy, bink_wait;
+static uint32_t last_bink_copy;
+enum { BINK_FRAME_COUNT = 8, BINK_FRAME_NUMBER = 12, BINK_LAST_FRAME = 16 };
+
+static void copy_bink_frame(void) {
+    last_bink_copy = hle_ticks_ms();
+    bink_copy();
 }
-/* The presenter scales the 1x frame itself; this gives it only the units' 2x
- * overlay, so the CPU no longer upscales the whole frame (docs/voxels.md). */
+
+static void wait_bink_frame(void) {
+    uint32_t movie = A32(0);
+    if (movie) {
+        uint32_t frames = MEM32(movie + BINK_FRAME_COUNT);
+        // Draw_Frame loops while BinkWait returns zero. The native decoder
+        // leaves FrameNum at the end so Is_Finished can see it. Once that
+        // frame has been decoded, yield to Is_Finished instead of decoding
+        // the exhausted stream again inside Draw_Frame.
+        if (frames && MEM32(movie + BINK_FRAME_NUMBER) >= frames &&
+            MEM32(movie + BINK_LAST_FRAME) >= frames) RET(1, 1);
+    }
+    bink_wait();
+}
+
+static void register_bink_shims(void) {
+    static const char copy_name[] = "_BinkCopyToBuffer@28", wait_name[] = "_BinkWait@4";
+    static const win32hle_shim shims[] = {
+        {copy_name, copy_bink_frame}, {wait_name, wait_bink_frame}, {NULL, NULL},
+    };
+    for (const win32hle_shim *shim = win32hle_bink; shim->name; ++shim) {
+        if (!strcmp(shim->name, copy_name)) bink_copy = shim->fn;
+        if (!strcmp(shim->name, wait_name)) bink_wait = shim->fn;
+    }
+    if (bink_copy && bink_wait) win32hle_register(shims);
+}
+#endif
+
+/* An empty HD layer leaves the base frame to the presenter. The headless
+ * voxel probe uses the full CPU composition separately in frame_pump(). */
 static int overlay_hd(const uint8_t *px16, int pitch, int w, int h, uint32_t *ov,
                       int *dx, int *dy, int *dw, int *dh) {
-    if (!ra2_vox_hd_on || !ra2_vox_hd_show) return 0;
-    return hdvox_overlay(px16, pitch, w, h, ov, ra2_vox_scale(), dx, dy, dw, dh);
+#if defined(RA2_TARGET_GAME) && !defined(__EMSCRIPTEN__)
+    // Shell transitions are Bink movies too. A video frame has no indexed
+    // artwork to compose, and matching it can delay the next dialog.
+    if (last_bink_copy && hle_ticks_ms() - last_bink_copy < 200) return 0;
+#endif
+    int single_sample = 0;
+#if RA2_LINUX_MOTION
+    single_sample = ra2_screen_overlay_sampling(w, h);
+    if (single_sample == 1 && !strcmp(hle_screen_settings(NULL, NULL), "smooth")) single_sample = 2;
+#endif
+    return hdart_overlay(px16, pitch, w, h, ov, ra2_vox_scale(), single_sample, dx, dy, dw, dh);
 }
 
 /* Modern controls (src/runtime/present.c) are a Windows presenter setting;
@@ -112,9 +190,30 @@ void ra2_hit_logged(uint32_t victim, uint32_t house, uint32_t player, uint32_t m
     (void)victim, (void)house, (void)player, (void)mission;
 }
 
-/* UI scale (src/runtime/present.c) is the Windows presenter's too: this host
- * has no picture to compose it into, so the sidebar and the view keep their full height. */
-int32_t ra2_ui_sidebar_h(int32_t h) { return h; }
+#if RA2_LINUX_MOTION
+static SDL_atomic_t sidebar_layout;
+
+int ra2_ui_sidebar_layout(int height) {
+    unsigned layout = (unsigned)SDL_AtomicGet(&sidebar_layout);
+    return (int)(layout >> 16) == height ? (int)(layout & 65535) : height;
+}
+#endif
+
+/* The lifted game lays out its slots and bottom cap at the chosen logical
+ * height. The presenter magnifies the strip and maps clicks back to it. */
+int32_t ra2_ui_sidebar_h(int32_t h) {
+#if RA2_LINUX_MOTION
+    int screen_h = h + 158;
+    if (screen_h >= 600 && screen_h <= 4096) {
+        int logical_h = menu_ui_height(screen_h);
+        unsigned layout = (unsigned)screen_h << 16 | (unsigned)logical_h;
+        if ((unsigned)SDL_AtomicSet(&sidebar_layout, (int)layout) != layout && g_debuglog)
+            fprintf(stderr, "[display] HUD layout %d lines for %d-line battlefield\n", logical_h, screen_h);
+        return logical_h - 158;
+    }
+#endif
+    return h;
+}
 int32_t ra2_ui_view_h(int32_t h) { return h; }
 /* Battle info (src/runtime/battleinfo.c) is Windows only for now: the lift's
  * patches find every setting off, the game as it shipped. */
@@ -132,6 +231,73 @@ static void ra2_MessageBoxA(void) {
     fprintf(stderr, "[messagebox] %s: %s -> %u\n", ASTR(2) ? ASTR(2) : "", ASTR(1) ? ASTR(1) : "", answer);
     RET(answer, 4);
 }
+
+#ifdef RA2_TARGET_GAME
+enum {
+    RA2_PEEK_WINDOWS_MESSAGE = 0x00522ED0u,
+    RA2_MESSAGE_PASS = 0x00A52298u,
+    RA2_RESOLUTION_LABEL = 0x007DFDF4u,
+    WIN32_WM_PAINT = 0x000fu,
+};
+static recomp_func_t stock_peek_message;
+
+static void simplify_resolution_label(void) {
+    /* This string only formats the stock dropdown. DirectDraw still accepts
+     * the original depth and the presenter composes the final RGB output. */
+    static const char stock[] = "%d x %d x 16";
+    static const char dimensions[] = "%d x %d";
+    char *label = (char *)ADDR(RA2_RESOLUTION_LABEL);
+    if (memcmp(label, stock, sizeof stock) == 0)
+        memcpy(label, dimensions, sizeof dimensions);
+}
+
+static void ra2_PeekMessageA(void) {
+    // Windows_Message_Handler increments this counter before draining its
+    // queue. The menu may invalidate one control while painting another.
+    // Let each window paint once per pass so the menu can finish closing.
+    static _Thread_local uint32_t pass, painted[64];
+    static _Thread_local size_t count;
+    static _Thread_local int reported;
+    const uint32_t msg = A32(0);
+    int menu_poll = g_cur_func == RA2_PEEK_WINDOWS_MESSAGE && msg &&
+                    !A32(1) && !A32(2) && !A32(3) && !A32(4);
+    stock_peek_message();
+    if (!menu_poll || !g_eax || MEM32(msg + 4) != WIN32_WM_PAINT) return;
+
+    uint32_t current_pass = MEM32(RA2_MESSAGE_PASS);
+    if (pass != current_pass) {
+        pass = current_pass;
+        count = 0;
+    }
+    uint32_t window = MEM32(msg);
+    size_t i = 0;
+    while (i < count && painted[i] != window) ++i;
+    if (i < count || count == sizeof painted / sizeof *painted) {
+        // A no-remove peek leaves the paint pending for the next pass.
+        // Poll SDL now, since a constantly dirty window can keep the
+        // ordinary empty-queue branch from processing fresh input.
+        if (g_debuglog && !reported) {
+            fprintf(stderr, "[menu] deferred repeated paint while draining messages\n");
+            reported = 1;
+        }
+        hle_screen_pump();
+        g_eax = 0;
+        return;
+    }
+    painted[count++] = window;
+}
+
+static void register_paint_queue_shim(void) {
+    static const char name[] = "PeekMessageA";
+    static const win32hle_shim shims[] = {{name, ra2_PeekMessageA}, {NULL, NULL}};
+    for (const win32hle_shim *shim = win32hle_user32; shim->name; ++shim) {
+        if (strcmp(shim->name, name) != 0) continue;
+        stock_peek_message = shim->fn;
+        win32hle_register(shims);
+        break;
+    }
+}
+#endif
 
 static const win32hle_shim g_ra2_shims[] = {
     { "MessageBoxA", ra2_MessageBoxA },
@@ -335,11 +501,40 @@ static int quit_watch(void *ud, SDL_Event *e) {
 #else
 #define RA2_MOUSE_VA 0x00B78164u
 #endif
+#ifdef RA2_TARGET_GAME
+/* Let the game finish composing a frame even when a blocking screen update
+ * consumes an entire refresh interval (e.g. a software-rendered desktop). */
+static void (*show_primary)(void);
+static void show_primary_paced(void) {
+    static _Thread_local uint32_t last_slow;
+    uint32_t start = hle_ticks_ms();
+    if (last_slow && start - last_slow < 15 && !hle_dd_flipping()) return;
+    show_primary();
+    uint32_t end = hle_ticks_ms();
+    if (end - start >= 12) last_slow = end;
+}
+
+#endif
+
+#if RA2_LINUX_MOTION
+static pthread_t motion_guest;
+static int battle_tick(void);
+#endif
+
 static int menus_use_windows_cursor(void) {
     uint32_t mouse = MEM32(RA2_MOUSE_VA);
     int game_draws_cursor = mouse && MEM8(mouse + 0x10);
     return !game_draws_cursor;
 }
+#if RA2_LINUX_MOTION
+int ra2_battle_view_visible(void) {
+    return MEM8(0xA40D0B) && !menus_use_windows_cursor();
+}
+int ra2_zoom_battle_active(void) {
+    return ra2_battle_view_visible() && !hle_screen_menu_open();
+}
+#endif
+
 
 /* Without a recording, the same checksum lines at the same rate, from the
  * pump; and --dump-frames writes those frames as BMPs. */
@@ -350,7 +545,19 @@ static void frame_pump(void) {
     const uint8_t *px;
     const uint32_t *pal;
     int w, h, pitch, bpp;
-    hle_screen_pump();
+#if RA2_LINUX_MOTION
+    if (ra2_screen_motion_active()) {
+        if (pthread_equal(pthread_self(), motion_guest)) {
+            int tick = battle_tick();
+            if (tick >= 0) ra2_screen_motion_capture((unsigned)tick);
+        }
+    } else
+#endif
+        hle_screen_pump();
+#ifdef RA2_TARGET_GAME
+    extern void menu_zoom_pump(int);
+    if (!g_headless) menu_zoom_pump(!menus_use_windows_cursor());
+#endif
     uint32_t now = hle_ticks_ms();
     /* Headless with HD voxels: the presenter's 2x picture at its pace, thrown
      * away, so hdvox.c counts any with the units at 1x (playtest hd-scroll). */
@@ -384,7 +591,7 @@ static void ini_path(void) {
     strcpy(slash ? slash + 1 : g_ini, "ra2.ini");
 }
 static char g_saved_scale[32] = "sharp", g_saved_mod[128];
-static int g_saved_bars = 1, g_saved_full, g_saved_hd = -1;   /* -1: hdvoxels not in ra2.ini */
+static int g_saved_bars = 1, g_saved_full, g_saved_hd = -1, g_saved_aa = -1;   /* -1: hdvoxels not in ra2.ini */
 static void settings_load(char *scale, size_t n, int *bars, int *full) {
     FILE *f = g_ini[0] ? fopen(g_ini, "r") : NULL;
     char line[256];
@@ -396,9 +603,18 @@ static void settings_load(char *scale, size_t n, int *bars, int *full) {
         if (!in || !eq) continue;
         *eq = 0;
         if (in == 2) { if (!strcasecmp(line, "active")) snprintf(g_saved_mod, sizeof g_saved_mod, "%s", eq + 1); }
+        else if (!strcasecmp(line, "battlezoom")) menu_load_zoom(atoi(eq + 1));
+#if RA2_LINUX_MOTION
+        else if (!strcasecmp(line, "uiscale")) menu_load_ui_scale(atoi(eq + 1));
+        else if (!strcasecmp(line, "zoomin") || !strcasecmp(line, "zoomout")) {
+            extern void menu_zoom_bind_load(int, const char *);
+            menu_zoom_bind_load(!strcasecmp(line, "zoomout"), eq + 1);
+        }
+#endif
         else if (!strcasecmp(line, "scale")) snprintf(scale, n, "%s", eq + 1);
         else if (!strcasecmp(line, "bars")) *bars = strcasecmp(eq + 1, "black") != 0;
         else if (!strcasecmp(line, "fullscreen")) *full = atoi(eq + 1);
+        else if (!strcasecmp(line, "hdvox_aa")) g_saved_aa = atoi(eq + 1) != 0;
         else if (!strcasecmp(line, "hdvoxels")) {         /* 0 off, 2 or 3 the scale; legacy 1 = 2x */
             int v = atoi(eq + 1);
             g_saved_hd = v == 1 ? 2 : v;
@@ -412,7 +628,13 @@ static void settings_save(const char *scale, int bars, int full) {
     FILE *f = g_ini[0] ? fopen(g_ini, "w") : NULL;
     if (!f) return;
     fprintf(f, "[present]\nscale=%s\nbars=%s\nfullscreen=%d\n", scale, bars ? "blur" : "black", full);
-    if (ra2_vox_hd_on) fprintf(f, "hdvoxels=%d\n", ra2_vox_hd_show ? ra2_vox_scale() : 0);
+    fprintf(f, "battlezoom=%d\n", menu_zoom());
+#if RA2_LINUX_MOTION
+    fprintf(f, "uiscale=%d\n", menu_ui_scale());
+    extern void menu_zoom_bind_save(FILE *);
+    menu_zoom_bind_save(f);
+#endif
+    if (ra2_vox_hd_on) fprintf(f, "hdvoxels=%d\nhdvox_aa=%d\n", ra2_vox_hd_show ? ra2_vox_scale() : 0, ra2_vox_aa);
     fprintf(f, "[mods]\nactive=%s\n", mods_active());
     fclose(f);
 }
@@ -433,9 +655,31 @@ static uint32_t exe_stamp(const char *path) {
     return nt && nt < sizeof head - 12 ? *(const uint32_t *)(head + nt + 8) : 0;
 }
 
+#if RA2_LINUX_MOTION
+static int battle_tick(void) {
+    if (menus_use_windows_cursor()) return -1;
+    if (last_bink_copy && hle_ticks_ms() - last_bink_copy < 200) return -1;
+    return (int)(MEM32(RA2_GAME_FRAME_VA) & INT32_MAX);
+}
+
+static void *run_guest(void *unused) {
+    (void)unused;
+    motion_guest = pthread_self();
+    static uint8_t alt[1 << 16];
+    stack_t ss = {.ss_sp = alt, .ss_size = sizeof alt};
+    sigaltstack(&ss, NULL);
+    hle_mark_main_thread();
+    hle_exit((int)hle_call_guest(ra2_entry_va, 0, NULL));
+    return NULL;
+}
+#endif
+
 int main(int argc, char **argv) {
     const char *game = "game";
     int run = 0;
+#if RA2_LINUX_MOTION
+    int motion_limit = 0;
+#endif
     setvbuf(stderr, NULL, _IONBF, 0);
     /* --args FILE: more arguments, whitespace-separated, # to the end of a
      * line a comment (tools/lan's scripts), as the Windows host reads them. */
@@ -466,6 +710,19 @@ int main(int argc, char **argv) {
         if (n) { i += n - 1; continue; }
         if (!strcmp(argv[i], "--run")) run = 1;
         else if (!strcmp(argv[i], "--headless")) g_headless = 1;
+#if RA2_LINUX_MOTION
+        else if (!strcmp(argv[i], "--motion")) motion_limit = -1;
+        else if (!strcmp(argv[i], "--motion-fps") && i + 1 < argc) {
+            char *end;
+            const char *value = argv[++i];
+            long limit = strtol(value, &end, 10);
+            if (*end || limit < 30 || limit > 360) {
+                fprintf(stderr, "--motion-fps expects a rate from 30 to 360\n");
+                return 1;
+            }
+            motion_limit = (int)limit;
+        }
+#endif
         else if (!strcmp(argv[i], "--fullscreen")) g_fullscreen = 1;
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) g_scale = argv[++i];
         else if (!strcmp(argv[i], "--debuglog")) g_debuglog = 1;
@@ -498,7 +755,7 @@ int main(int argc, char **argv) {
             g_dump_dir = dir;                /* the run chdirs into the game folder */
         }
         else {
-            printf("usage: ra2 [--run] [--headless | --fullscreen] [--scale sharp|smooth|crt|nearest|integer] [--game DIR] [--mod NAME|none] [--debuglog] [--mute] [--watchdog S] [--trace] [--dump-frames DIR] [--record out.mp4] [--frames N] [--hd-voxels] [--hd-scale 2|3] [--hd-voxels-dump DIR]\n"
+            printf("usage: ra2 [--run] [--headless | --fullscreen] [--motion | --motion-fps N (Linux RA2)] [--scale sharp|smooth|crt|nearest|integer] [--game DIR] [--mod NAME|none] [--debuglog] [--mute] [--watchdog S] [--trace] [--dump-frames DIR] [--record out.mp4] [--frames N] [--hd-voxels] [--hd-scale 2|3] [--hd-voxels-dump DIR]\n"
                    "           [--press DLG:CTRL@s] [--select DLG:CTRL=N@s] [--waitlog TEXT@s] [--move|--click x,y@s]\n"
                    "           [--key [c][s][a]+vk@s] [--wait VA@s] [--drag x1,y1,x2,y2@s]\n");
             return !strcmp(argv[i], "--help") || !strcmp(argv[i], "-h") ? 0 : 1;
@@ -534,6 +791,12 @@ int main(int argc, char **argv) {
     }
 
     win32hle_register(g_ra2_shims);    /* first: the game's own answers win */
+#ifdef RA2_TARGET_GAME
+    register_paint_queue_shim();
+#endif
+#if defined(RA2_TARGET_GAME) && !defined(__EMSCRIPTEN__)
+    register_bink_shims();
+#endif
     recomp_host_init();
     hle_com_register_class(CLSID_Blowfish, ra2_blowfish_create);
 #ifdef __APPLE__
@@ -547,19 +810,27 @@ int main(int argc, char **argv) {
         fprintf(stderr, "cannot map %s at 0x%08X\n", exe_host, RA2_IMAGE_BASE);
         return 1;
     }
+#ifdef RA2_TARGET_GAME
+    simplify_resolution_label();
+#endif
     hle_module_add("C:\\" RA2_EXE_NAME, img.base, img.resource_rva, img.resource_size, 1);
     int unresolved = recomp_pe_bind(&img, hle_resolve_or_stub);
     printf("  mapped %s: 0x%08X-0x%08X, %d imports not implemented yet\n", exe_host, img.base, img.base + img.span, unresolved);
-    hle_set_command_line("\"C:\\" RA2_EXE_NAME "\"");
+    char cd_marker[PATH_MAX + 20];
+    snprintf(cd_marker, sizeof cd_marker, "%s/.recomp-cd.json", game_full);
+    hle_set_command_line(access(cd_marker, F_OK) == 0
+                         ? "\"C:\\" RA2_EXE_NAME "\" -CD."
+                         : "\"C:\\" RA2_EXE_NAME "\"");
 
     if (!run) {
         printf("\n(dry run: image mapped and bound; --run enters 0x%08X)\n", ra2_entry_va);
         return 0;
     }
+    hdart_open();
     if (chdir(game_full) != 0) { fprintf(stderr, "cannot enter %s\n", game_full); return 1; }
     {   /* ra2.ini, then the command line */
         char scale[32] = "sharp";
-        int bars = 1, full = 0;
+        int bars = 1, full = !g_headless;
         ini_path();
         settings_load(scale, sizeof scale, &bars, &full);
         snprintf(g_saved_scale, sizeof g_saved_scale, "%s", scale);
@@ -571,6 +842,12 @@ int main(int argc, char **argv) {
         hle_screen_settings_hook = settings_save;
         hle_screen_cursor_hook = menus_use_windows_cursor;
         if (hle_screen_open(RA2_TITLE, full, g_headless) != 0) return 1;
+#ifdef RA2_TARGET_GAME
+        if (!g_headless && hle_dd_primary_hook) {
+            show_primary = hle_dd_primary_hook;
+            hle_dd_primary_hook = show_primary_paced;
+        }
+#endif
         mods_start(game_full, g_mod, g_saved_mod, argc, argv, settings_save_mod);
         /* In a window, HD vehicles are F10's to switch, off unless ra2.ini or
          * --hd-voxels says on: the machinery stays on for the whole run, so
@@ -578,12 +855,12 @@ int main(int argc, char **argv) {
         if (!g_headless) {
             if (!ra2_vox_hd_on) ra2_vox_hd_show = g_saved_hd > 0;
             if (g_saved_hd >= 2) ra2_vox_set_scale(g_saved_hd);   /* the scale ra2.ini remembered */
+            if (g_saved_aa >= 0) ra2_vox_aa = g_saved_aa;
             ra2_vox_hd_on = 1;
             menu_start(settings_save_now);
         }
     }
     hle_set_pump_hook(frame_pump);
-    hle_screen_compose_hook = compose_hd;      /* headless probe / fallback */
     hle_screen_overlay_hook = overlay_hd;      /* the window: 1x base + 2x overlay */
     hle_on_exit = on_exit_close;
     if (g_record) {
@@ -599,6 +876,22 @@ int main(int argc, char **argv) {
     }
     printf("  entering 0x%08X\n\n", ra2_entry_va);
     fflush(stdout);
+#if RA2_LINUX_MOTION
+    if (!g_headless && motion_limit) {
+        pthread_t guest;
+        if (ra2_screen_motion_start(motion_limit)) {
+            if (pthread_create(&guest, NULL, run_guest, NULL) != 0) {
+                fprintf(stderr, "[motion] could not start the game thread\n");
+                return 1;
+            }
+            if (motion_limit < 0) fprintf(stderr, "[motion] independent display, vsync\n");
+            else fprintf(stderr, "[motion] independent display, cap %d fps\n", motion_limit);
+            ra2_screen_motion_loop(battle_tick);
+        } else {
+            fprintf(stderr, "[motion] no compatible accelerated renderer, using the original display path\n");
+        }
+    }
+#endif
     uint32_t rc = hle_call_guest(ra2_entry_va, 0, NULL);
     printf("\nentry returned eax=%08X\n", rc);
     hle_exit((int)rc);

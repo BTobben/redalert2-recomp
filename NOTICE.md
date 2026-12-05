@@ -14,3 +14,10 @@ excluded by `.gitignore`.
 - Lifted code is a derivative work of the binary it came from. Anything the
   pipeline writes into `work/` or `src/recomp/gen*/` carries whatever licence
   the original carries, not this one. The MIT grant stops at our own work.
+
+
+The graphical setup also includes [purego](launcher/cdsetup/licenses/purego.txt)
+and [Go cryptography code](launcher/cdsetup/licenses/x-crypto.txt)
+with its [patent grant](launcher/cdsetup/licenses/x-crypto-patents.txt).
+
+The game presenter uses [stb_image](src/runtime/stb_image.h) to read local PNG files.

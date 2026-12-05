@@ -1,0 +1,665 @@
+"use strict";
+
+const byId = id => document.getElementById(id);
+const form = byId("setup");
+const sourceFields = byId("sources");
+const install = byId("install");
+const play = byId("play");
+const rebuild = byId("rebuild");
+const exit = byId("exit");
+const allied = byId("allied");
+const soviet = byId("soviet");
+const notice = byId("notice");
+const single = byId("single");
+const swap = byId("swap");
+const capture = byId("capture");
+const swapHint = byId("swap-hint");
+const progress = byId("progress");
+const log = byId("log");
+
+let current = {status: "idle", log: []};
+let busy = false;
+let snapshot = false;
+let swapOpen = false;
+let timer;
+const keepAlive = window.setInterval(() => {
+  if (current.status !== "running" && !busy) request("state").catch(() => {});
+}, 20000);
+
+async function request(action, parameters) {
+  const options = action === "state" ? {} : {method: "POST"};
+  if (parameters) {
+    options.headers = {"Content-Type": "application/json"};
+    options.body = JSON.stringify(parameters);
+  }
+  const response = await fetch("api/" + action, options);
+  if (response.status === 204) return null;
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+const hdViews = ["install", "update"].map(name => {
+  const panel = byId("hd-" + name);
+  panel.append(byId("hd-panel").content.cloneNode(true));
+  const source = panel.querySelector("input");
+  const browse = panel.querySelector("[data-kind]");
+  source.id = "hd-source-" + name;
+  browse.dataset.field = source.id;
+  const method = panel.querySelector("[data-hd-method]");
+  method.id = "hd-method-" + name;
+  panel.querySelector('[data-hd-label="source"]').htmlFor = source.id;
+  panel.querySelector('[data-hd-label="method"]').htmlFor = method.id;
+  const gpuInfo = panel.querySelector("[data-hd-gpu]");
+  return {name, source, method, gpuInfo, browse, run: panel.querySelector("[data-hd-run]"),
+    status: panel.querySelector("[data-hd-status]"), details: panel.querySelector("details")};
+});
+const [hdInstall, hdUpdate] = hdViews;
+
+const languageMenu = byId("language");
+const english = new Map(Object.entries({
+  "PNG-map voorbereiden": "Reading PNG folder",
+  "Kies een geldige methode voor het HD-artwork.": "Choose a valid method for HD artwork.",
+  "Real-ESRGAN niet beschikbaar. Verder met CPU.": "Real-ESRGAN unavailable. Continuing on the CPU.",
+  "HD-afbeeldingen maken op de CPU": "Upscaling images on the CPU",
+  "Real-ESRGAN voorbereiden": "Preparing Real-ESRGAN",
+  "Kies een map met eigen PNG-bestanden.": "Select a folder with your own PNG files.",
+  "Kies het volledige pad naar je PNG-map.": "Enter the full path to your PNG folder.",
+  "De PNG-map kon niet worden geopend.": "Could not open the PNG folder.",
+  "De gekozen map bevat geen PNG-bestanden.": "The selected folder has no PNG files.",
+  "Naar de programmamap?": "Use your programs folder?",
+  "Snelkoppelingen toevoegen?": "Add game shortcuts?",
+  "Kopiëren en verdergaan": "Copy and continue",
+  "Installatie gebruiken": "Use this installation",
+  "Snelkoppelingen opslaan": "Save shortcuts",
+  "Bestanden worden gekopieerd…": "Copying files…",
+  "Snelkoppelingen worden bijgewerkt…": "Updating shortcuts…",
+  "De doelmap is al in gebruik.": "The destination folder is already in use.",
+  "Je werkt nu in de programmamap.": "You are now using the programs folder.",
+  "Snelkoppelingen bijgewerkt.": "Shortcuts updated.",
+  "Dit INI-bestand heeft een niet-ondersteunde tekstcodering.": "This INI file uses an unsupported text encoding.",
+  "Bestaande installatie": "Existing installation",
+  "Recomp-installatie gevonden.": "Recomp installation found.",
+  "De bronbestanden zijn actueel. Je kunt opnieuw bouwen.": "The source files are current. You can rebuild the game.",
+  "De update uit dit pakket is beschikbaar.": "The update in this package is available.",
+  "Het venster is voorbereid. Open Lossless Scaling om je spelprofiel te kiezen.": "The game window is ready. Open Lossless Scaling to select your game profile.",
+  "Beeldinstellingen opgeslagen. Start het spel opnieuw.": "Display settings saved. Restart the game.",
+  "Sluit het spel voordat je de beeldinstellingen opslaat.": "Close the game before saving display settings.",
+  "Bouw Recomp eerst om de beeldmodus te kiezen.": "Build Recomp before choosing a display mode.",
+  "Recomp is bijgewerkt en gebouwd.": "Recomp has been updated and built.",
+  "Yuri’s Revenge gevonden. Gebruik de officiële CnCNet-client voor online spelen.": "Yuri’s Revenge found. Use the official CnCNet client to play online.",
+  "CnCNet vereist ook Yuri’s Revenge. De twee RA2-cd’s bevatten alleen het basisspel.": "CnCNet also requires Yuri’s Revenge. The two RA2 discs contain the base game only.",
+  "Klaar om te spelen": "Ready to play",
+  "Installatie bezig": "Installing",
+  "Met F10 kies je tijdens het spelen je beeldfilter.": "Press F10 while playing to choose a display filter.",
+  "De eerste build kan enige tijd duren. Je kunt de voortgang hieronder volgen.": "The first build may take a while. You can follow its progress below.",
+  "De spelbestanden zijn ingelezen. Je kunt de installatie hervatten.": "The game files are ready. You can resume setup.",
+  "De verbinding met het installatieprogramma is verbroken.": "Lost connection to the installer.",
+  "Cd 1 wordt ingelezen…": "Copying disc 1…",
+  "Allied-cd ingelezen": "Allied CD copied",
+  "Plaats nu de Soviet-cd in hetzelfde station en selecteer het bij cd 2.": "Insert the Soviet CD in the same drive and select it for disc 2.",
+  "Installatieprogramma afgesloten": "Setup closed",
+  "Je kunt dit venster sluiten.": "You can close this window.",
+  "Installatie voorbereiden": "Preparing installation",
+  "Deze actie is alleen beschikbaar in het installatievenster.": "This action is only available in the setup window.",
+  "Kies een station, map of image.": "Choose a drive, folder or disc image.",
+  "Wacht tot de huidige actie is afgerond.": "Wait for the current action to finish.",
+  "Vul een volledig pad naar de installatiemap in.": "Enter the full path to the installation folder.",
+  "Hier is geen Recomp-installatie met game/game.exe gevonden.": "No Recomp installation containing game/game.exe was found here.",
+  "Rond eerst de installatie af.": "Finish the installation first.",
+  "Kies het station met de Allied-cd.": "Choose the drive containing the Allied CD.",
+  "Plaats de Allied-cd en kies de hoofdmap van het station.": "Insert the Allied CD and select the root folder of the drive.",
+  "De cd-keuze kon niet worden gelezen.": "Could not read the disc selection.",
+  "Kies het officiële Engelstalige 1.006-updatebestand.": "Choose the official English 1.006 update file.",
+  "Kies de twee cd’s om de installatie te beginnen.": "Choose both discs to start the installation.",
+  "Lees eerst de Allied-cd in.": "Copy the Allied CD first.",
+  "Kies voor elke cd een eigen bron.": "Choose a separate source for each disc.",
+  "De build eindigde zonder een speelbare installatie.": "The build finished without producing a playable installation.",
+  "Windows heeft het verzoek om toestemming geannuleerd.": "Windows cancelled the permission request.",
+  "Vul het volledige pad in of installeer Zenity of KDialog om te bladeren.": "Enter the full path or install Zenity or KDialog to browse.",
+  "De bestandskiezer kon niet openen. Vul het volledige pad in.": "The file picker could not open. Enter the full path.",
+  "kies een volledig pad naar een station, map of image": "enter the full path to a drive, folder or image",
+  "de gekozen locatie is niet leesbaar": "the selected location cannot be read",
+  "kies een map of een ISO-, MDF- of MDS-bestand": "choose a folder or an ISO, MDF or MDS file"
+}));
+const labels = new Map();
+for (const element of document.querySelectorAll("[data-en]")) {
+  labels.set(element, element.textContent);
+  english.set(element.textContent, element.dataset.en);
+}
+const attributes = [];
+for (const [attribute, key] of [["aria-label", "enAria"], ["placeholder", "enPlaceholder"]]) {
+  for (const element of document.querySelectorAll("[" + attribute + "]")) {
+    if (element.dataset[key]) attributes.push({element, attribute, nl: element.getAttribute(attribute), en: element.dataset[key]});
+  }
+}
+
+function translated(message) {
+  if (languageMenu.value !== "en" || !message) return message;
+  if (english.has(message)) return english.get(message);
+  const disc = /^Cd ([12]): (.*)\.$/.exec(message);
+  if (disc) return "Disc " + disc[1] + ": " + translated(disc[2]) + ".";
+  return message.replace(/^HD-pakket opgeslagen in /, "HD pack saved in ")
+    .replace(/^Bestaand HD-pakket gebruikt: /, "Existing HD pack reused: ")
+    .replace(/^HD-artwork afgebroken: /, "HD artwork preparation stopped: ")
+    .replace(/^HD-pakket op de CPU opgeslagen in /, "HD pack generated on the CPU and saved in ")
+    .replace(/^HD-afbeeldingen maken op de CPU /, "Upscaling images on the CPU ")
+    .replace(/^HD-afbeeldingen maken /, "Upscaling images ")
+    .replace(/^Versieconflict in /, "Version conflict in ").replace(/^Onvolledig installatiepakket: /, "Incomplete setup package: ").replace(/^Looptijd /, "Elapsed ")
+    .replace(/^Red Alert 2 kon niet starten: /, "Red Alert 2 could not start: ")
+    .replace(/^De Allied-cd kon niet worden gekopieerd: /, "Could not copy the Allied CD: ")
+    .replace(/^Installatie afgebroken (.*)\. Bekijk het installatielog voor de laatste stap\.$/, "Installation stopped $1. See the installation log for the last step.");
+}
+
+function setLabel(element, message) {
+  labels.set(element, message);
+  element.textContent = translated(message);
+}
+
+function applyLanguage() {
+  const language = languageMenu.value;
+  document.documentElement.lang = language;
+  for (const [element, message] of labels) element.textContent = translated(message);
+  for (const item of attributes) item.element.setAttribute(item.attribute, item[language]);
+  if (snapshot) allied.value = translated("Allied-cd ingelezen");
+}
+
+languageMenu.value = sessionStorage.getItem("setupLanguage") === "en" ? "en" : "nl";
+languageMenu.addEventListener("change", () => {
+  applyLanguage();
+  sessionStorage.setItem("setupLanguage", languageMenu.value);
+});
+applyLanguage();
+
+function notify(message) {
+  setLabel(notice, message);
+  notice.hidden = !message;
+}
+
+const shell = document.querySelector(".installer");
+let screen = "home";
+
+function openScreen(name) {
+  screen = name;
+  shell.dataset.screen = name;
+  byId("home-menu").hidden = name !== "home";
+  byId("panel").hidden = name !== "install";
+  byId("update-panel").hidden = name !== "update";
+  byId("back").hidden = name === "home";
+  byId("menu-error").hidden = true;
+  synchronize();
+  const focus = name === "home" ? "open-install" : name === "install" ? "heading" : "update-heading";
+  byId(focus).focus();
+}
+
+byId("open-install").addEventListener("click", () => openScreen("install"));
+byId("open-update").addEventListener("click", async () => {
+  openScreen("update");
+  if (!current.root) await refresh();
+  if (screen !== "update") return;
+  const candidates = current.candidates || [];
+  const picker = byId("candidates");
+  picker.length = 1;
+  for (const path of candidates) picker.add(new Option(path, path));
+  picker.hidden = byId("candidate-label").hidden = candidates.length < 2;
+  const suggestion = current.preferred || (candidates.length === 1 ? candidates[0] : "") || (candidates.length === 0 && current.ready ? current.root : "");
+  if (!locationField.value && suggestion) {
+    locationField.value = suggestion;
+    selectLocation(false);
+  }
+});
+byId("back").addEventListener("click", () => openScreen("home"));
+
+byId("candidates").addEventListener("change", event => {
+  if (!event.target.value) return;
+  clearLocation();
+  locationField.value = event.target.value;
+  selectLocation(false);
+});
+const locationField = byId("location");
+const updateStatus = byId("update-status");
+let verified = null;
+const displayFields = ["resolution", "filter", "window-mode"];
+function clearLocation() {
+  verified = null;
+  byId("update-form").hidden = false;
+  byId("location-intro").hidden = false;
+  byId("placement-open").hidden = true;
+  byId("placement-note").hidden = true;
+  byId("backup-info").hidden = true;
+  byId("check-location").parentElement.hidden = false;
+  setLabel(byId("update-heading"),"Kies je gamelocatie");
+  byId("backup-path").textContent = "";
+  byId("maintenance").hidden = true;
+  byId("advanced-display").open = false;
+  byId("display-result").hidden = true;
+  byId("update-log").hidden = true;
+  for (const id of displayFields) byId(id).value = "";
+}
+locationField.addEventListener("input", () => {
+  clearLocation();
+  updateStatus.hidden = true;
+  synchronize();
+});
+
+async function selectLocation(browse, prompt = true) {
+  if (busy) return;
+  busy = true;
+  synchronize();
+  try {
+    if (browse) {
+      const selection = await request("pick?kind=installation&lang=" + languageMenu.value);
+      if (!selection) return;
+      clearLocation();
+      locationField.value = selection.path;
+    }
+    const result = await request("location", {path: locationField.value});
+    locationField.value = result.path;
+    verified = result;
+    byId("update-form").hidden = true;
+    byId("location-intro").hidden = true;
+    byId("selected-location").textContent = result.path;
+    byId("filter").value = result.scale || "sharp";
+    byId("lossless").hidden = !result.windowsHost;
+    byId("profile-exe").textContent = result.windowsHost || "";
+    byId("check-location").parentElement.hidden = true;
+    setLabel(byId("update-heading"),"Bestaande installatie");
+    byId("linked-game").hidden = !result.linkedGame;
+    byId("linked-game").textContent = result.linkedGame ? "Game → " + result.linkedGame : "";
+    byId("maintenance").hidden = false;
+    setLabel(updateStatus, "Recomp-installatie gevonden.");
+    setLabel(byId("patch-state"), result.conflict || (result.count ? "De update uit dit pakket is beschikbaar." : "De bronbestanden zijn actueel. Je kunt opnieuw bouwen."));
+    setLabel(byId("yuri-status"), result.yuri ? "Yuri’s Revenge gevonden. Gebruik de officiële CnCNet-client voor online spelen." : "CnCNet vereist ook Yuri’s Revenge. De twee RA2-cd’s bevatten alleen het basisspel.");
+    const options = result.placement;
+    byId("placement-open").hidden = !(options && (options.destination || options.desktop || options.menu));
+    byId("placement-note").hidden = !result.placementError;
+    byId("placement-note").textContent = result.placementError || "";
+    if (prompt && !byId("placement-open").hidden) offerPlacement();
+  } catch (error) {
+    clearLocation();
+    setLabel(updateStatus, error.message);
+  } finally {
+    updateStatus.hidden = !updateStatus.textContent;
+    busy = false;
+    synchronize();
+  }
+}
+
+const placementDialog = byId("placement-dialog");
+function offerPlacement() {
+  const options = verified.placement;
+  const destination = options.destination;
+  setLabel(byId("placement-title"), destination ? "Naar de programmamap?" : "Snelkoppelingen toevoegen?");
+  byId("copy-offer").hidden = !destination || options.existing;
+  byId("existing-offer").hidden = !options.existing;
+  byId("proposed-path").textContent = destination || verified.path;
+  byId("shortcut-options").hidden = !options.desktop && !options.menu;
+  byId("desktop-option").hidden = !options.desktop;
+  byId("menu-option").hidden = !options.menu;
+  byId("desktop-link").checked = Boolean(options.desktop);
+  byId("menu-link").checked = Boolean(options.menu);
+  byId("placement-status").hidden = true;
+  setLabel(byId("placement-accept"), options.existing ? "Installatie gebruiken" : destination ? "Kopiëren en verdergaan" : "Snelkoppelingen opslaan");
+  placementDialog.showModal();
+}
+byId("placement-open").addEventListener("click", offerPlacement);
+byId("placement-cancel").addEventListener("click", () => placementDialog.close());
+placementDialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+byId("placement-accept").addEventListener("click", async () => {
+  if (busy || !verified) return;
+  const options = verified.placement;
+  if (options.existing) {
+    placementDialog.close();
+    clearLocation();
+    locationField.value = options.destination;
+    await selectLocation(false);
+    return;
+  }
+  busy = true;
+  synchronize();
+  byId("placement-status").hidden = false;
+  setLabel(byId("placement-status"), options.destination ? "Bestanden worden gekopieerd…" : "Snelkoppelingen worden bijgewerkt…");
+  try {
+    const result = await request("placement", {
+      path: verified.path, relocate: Boolean(options.destination),
+      desktop: byId("desktop-link").checked, menu: byId("menu-link").checked
+    });
+    placementDialog.close();
+    clearLocation();
+    locationField.value = result.path;
+    busy = false;
+    await selectLocation(false, false);
+    byId("placement-note").hidden = false;
+    setLabel(byId("placement-note"), result.warning || (options.destination ? "Je werkt nu in de programmamap." : "Snelkoppelingen bijgewerkt."));
+  } catch (error) {
+    setLabel(byId("placement-status"), error.message);
+  } finally {
+    busy = false;
+    synchronize();
+  }
+});
+
+byId("change-location").addEventListener("click", () => {
+  clearLocation();
+  updateStatus.hidden = true;
+  synchronize();
+  locationField.focus();
+  locationField.select();
+});
+byId("browse-location").addEventListener("click", () => selectLocation(true));
+byId("update-form").addEventListener("submit", event => {
+  event.preventDefault();
+  selectLocation(false);
+});
+
+byId("ready-display").addEventListener("click", async () => {
+  clearLocation();
+  locationField.value = current.root;
+  openScreen("update");
+  await selectLocation(false);
+  byId("advanced-display").open = true;
+  byId("resolution").focus();
+});
+for (const id of displayFields) byId(id).addEventListener("change", synchronize);
+
+byId("external-scale").addEventListener("click", () => {
+  applyUpdate(true, true);
+});
+
+async function applyUpdate(displayOnly, external = false) {
+  if (busy || !verified) return;
+  busy = true;
+  synchronize();
+  const status = byId(displayOnly ? "display-result" : "patch-state");
+  status.hidden = false;
+  try {
+    if (displayOnly) {
+      const scale = byId("filter").value;
+      const result = await request("display", {path:verified.path, resolution:external ? "1280x720" : byId("resolution").value,
+        scale:external || scale === verified.scale ? "" : scale, window:external ? "0" : byId("window-mode").value, external});
+      if (external) {
+        byId("filter").value = verified.scale;
+      } else {
+        verified.scale = scale;
+      }
+      byId("resolution").value = byId("window-mode").value = "";
+      setLabel(status, external ? "Het venster is voorbereid. Open Lossless Scaling om je spelprofiel te kiezen." : "Beeldinstellingen opgeslagen. Start het spel opnieuw.");
+      byId("backup-path").textContent = result.backup;
+      byId("backup-info").hidden = !result.backup;
+    } else {
+      const state = await request("update", {path:verified.path, hdSource:hdUpdate.source.value.trim(), hdMethod:hdUpdate.method.value});
+      render(state);
+      await refresh();
+    }
+  } catch (error) {
+    setLabel(status,error.message);
+  } finally {
+    busy = false;
+    synchronize();
+  }
+}
+byId("save-display").addEventListener("click", () => applyUpdate(true));
+byId("apply-update").addEventListener("click", () => applyUpdate(false));
+
+function synchronize() {
+  const running = current.status === "running";
+  const ready = current.ready && !running;
+  const block = running || busy;
+  const disksEntered = (snapshot || allied.value.length > 0) && soviet.value.length > 0;
+  byId("advanced-install").hidden = running && !current.log.length;
+  sourceFields.hidden = running || ready || current.sourcesAvailable;
+  sourceFields.disabled = busy;
+  allied.readOnly = snapshot;
+  form.querySelectorAll("[data-field=allied]").forEach(button => button.disabled = snapshot);
+  byId("media-note").hidden = sourceFields.hidden;
+  single.disabled = block;
+  byId("patch-options").hidden = sourceFields.hidden || current.sourcesAvailable;
+  byId("patch").disabled = block;
+  form.querySelector("[data-kind=patch]").disabled = block;
+  swap.hidden = sourceFields.hidden || !swapOpen;
+  capture.hidden = snapshot;
+  capture.disabled = block || !allied.value;
+  byId("progress-box").hidden = !running;
+  install.hidden = running || ready;
+  install.disabled = block || (!disksEntered && !current.sourcesAvailable);
+  exit.disabled = block;
+  for (const id of ["placement-open","placement-cancel","placement-accept","shortcut-options"]) byId(id).disabled = block;
+  byId("back").disabled = block;
+  byId("change-location").disabled = block;
+  byId("browse-location").disabled = block;
+  locationField.disabled = block;
+  byId("candidates").disabled = block;
+  byId("check-location").disabled = block || !locationField.value.trim();
+  byId("ready-display").hidden = !ready;
+  byId("apply-update").disabled = block || !verified || Boolean(verified.conflict);
+  byId("display-options").disabled = block;
+  byId("external-scale").disabled = block;
+  byId("save-display").disabled = block || !verified || !(byId("resolution").value || byId("window-mode").value || byId("filter").value !== verified.scale);
+  play.hidden = !ready;
+  play.disabled = busy;
+  for (const view of hdViews) {
+    view.source.disabled = view.browse.disabled = view.method.disabled = block;
+    view.gpuInfo.hidden = view.method.value !== "vulkan";
+    view.run.hidden = view.name === "install" ? !current.ready : !verified?.playable;
+    view.run.disabled = block || view.method.value === "off";
+  }
+  rebuild.hidden = !ready;
+  rebuild.disabled = busy;
+}
+
+function render(next) {
+  current = next;
+  const jobScreen = next.update ? "update" : "install";
+  if (next.status === "running" && screen !== jobScreen) openScreen(jobScreen);
+  if (next.update && (next.status === "running" || locationField.value === next.target)) {
+    locationField.value = next.target;
+    byId("maintenance").hidden = false;
+    byId("update-log").hidden = !next.log.length;
+    byId("update-output").textContent = next.log.join("\n");
+    byId("backup-path").textContent = next.backup || "";
+    byId("backup-info").hidden = !next.backup;
+    if (!next.hdOnly) setLabel(byId("patch-state"), next.error || (next.status === "done" ? "Recomp is bijgewerkt en gebouwd." : next.caption));
+    if (next.status === "error") {
+      byId("advanced-display").open = true;
+      byId("update-log").open = true;
+    }
+  }
+  for (const view of hdViews) {
+    const matches = view.name === jobScreen && (!next.update || locationField.value === next.target);
+    let message = "";
+    if (matches) {
+      if (next.hdError) message = "HD-artwork afgebroken: " + next.hdError;
+      else if (next.hdOutput) message = (next.hdReused ? "Bestaand HD-pakket gebruikt: " : next.hdFallback ? "HD-pakket op de CPU opgeslagen in " : "HD-pakket opgeslagen in ") + next.hdOutput;
+      else if (next.hdOnly && next.status === "running") message = next.caption;
+    }
+    setLabel(view.status, message);
+    view.status.hidden = !message;
+    if (message) view.details.open = true;
+  }
+  synchronize();
+  const running = next.status === "running";
+  const ready = next.ready && !running;
+
+  setLabel(byId("heading"), ready ? "Klaar om te spelen" : running ? "Installatie bezig" : "Kies je cd’s");
+  setLabel(byId("intro"), ready
+    ? "Met F10 kies je tijdens het spelen je beeldfilter."
+    : running
+      ? "De eerste build kan enige tijd duren. Je kunt de voortgang hieronder volgen."
+      : next.sourcesAvailable
+        ? "De spelbestanden zijn ingelezen. Je kunt de installatie hervatten."
+        : "Gebruik de originele Engelstalige cd’s of cd-images van Red Alert 2.");
+
+  if (running) {
+    setLabel(byId("phase"), next.caption);
+    const seconds = Math.max(0, Math.floor(Date.now() / 1000) - next.startedAt);
+    const minutes = Math.floor(seconds / 60);
+    setLabel(byId("elapsed"), "Looptijd " + minutes + ":" + String(seconds % 60).padStart(2, "0"));
+    setLabel(byId("count"), next.total ? next.step + " / " + next.total : "");
+    if (next.total > 0) {
+      progress.max = next.total;
+      progress.value = Math.max(0, next.step - 1);
+    } else {
+      progress.removeAttribute("value");
+    }
+  }
+  const details = byId("details");
+  details.hidden = next.update || next.log.length === 0;
+  const text = next.log.join("\n");
+  if (log.textContent !== text) {
+    const atBottom = log.scrollHeight - log.scrollTop <= log.clientHeight + 10;
+    log.textContent = text;
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+  notify(next.update ? "" : next.error || "");
+  if (next.status === "error" && !details.hidden) {
+    byId("advanced-install").open = true;
+    details.open = true;
+  }
+}
+
+async function refresh() {
+  window.clearTimeout(timer);
+  try {
+    const state = await request("state");
+    const finishedUpdate = current.update && current.status === "running" && state.status === "done";
+    render(state);
+    if (finishedUpdate && screen === "update" && verified && verified.placement && !verified.playable) {
+      await selectLocation(false);
+      if (verified) render(state);
+    }
+    if (state.status === "running") timer = window.setTimeout(refresh, 700);
+    else if (state.update && screen === "update" && !verified && locationField.value === state.target) {
+      await selectLocation(false);
+      if (verified) render(state);
+    }
+  } catch {
+    notify("De verbinding met het installatieprogramma is verbroken.");
+    timer = window.setTimeout(refresh, 1800);
+  }
+}
+
+async function choose(button) {
+  if (busy) return;
+  busy = true;
+  synchronize();
+  notify("");
+  try {
+    const result = await request("pick?kind=" + button.dataset.kind + "&lang=" + languageMenu.value);
+    if (result) byId(button.dataset.field).value = result.path;
+  } catch (error) {
+    notify(error.message);
+  } finally {
+    busy = false;
+    synchronize();
+  }
+}
+
+async function build(reuse) {
+  if (busy) return;
+  busy = true;
+  synchronize();
+  notify("");
+  try {
+    const next = await request("build", {reuse, useSnapshot: snapshot, discs: [allied.value, soviet.value], patch: byId("patch").value, hdSource:hdInstall.source.value.trim(), hdMethod:hdInstall.method.value});
+    render(next);
+    await refresh();
+  } catch (error) {
+    notify(error.message);
+  } finally {
+    busy = false;
+    synchronize();
+  }
+}
+
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!install.disabled) build(current.sourcesAvailable);
+});
+
+for (const button of form.querySelectorAll("[data-kind]")) {
+  button.addEventListener("click", () => choose(button));
+}
+hdUpdate.browse.addEventListener("click", () => choose(hdUpdate.browse));
+for (const view of hdViews) {
+  view.source.addEventListener("input", synchronize);
+  view.method.addEventListener("change", synchronize);
+  view.run.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    synchronize();
+    try {
+      const next = await request("hd-assets", {
+        path: view.name === "update" ? verified.path : "",
+        hdSource: view.source.value.trim(),
+        hdMethod: view.method.value
+      });
+      render(next);
+      await refresh();
+    } catch (error) {
+      setLabel(view.status, error.message);
+      view.status.hidden = false;
+    } finally {
+      busy = false;
+      synchronize();
+    }
+  });
+}
+for (const field of [allied, soviet]) field.addEventListener("input", synchronize);
+
+single.addEventListener("click", () => {
+  swapOpen = !swapOpen;
+  single.setAttribute("aria-expanded", String(swapOpen));
+  synchronize();
+});
+
+capture.addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  synchronize();
+  setLabel(capture, "Cd 1 wordt ingelezen…");
+  notify("");
+  try {
+    await request("capture", {path: allied.value});
+    snapshot = true;
+    allied.value = translated("Allied-cd ingelezen");
+    setLabel(swapHint, "Plaats nu de Soviet-cd in hetzelfde station en selecteer het bij cd 2.");
+    soviet.value = "";
+  } catch (error) {
+    notify(error.message);
+  } finally {
+    busy = false;
+    setLabel(capture, "Lees cd 1 in");
+    synchronize();
+  }
+});
+
+rebuild.addEventListener("click", () => build(true));
+
+play.addEventListener("click", async () => {
+  if (busy) return;
+  try {
+    await request("play");
+  } catch (error) {
+    notify(error.message);
+  }
+});
+
+exit.addEventListener("click", async () => {
+  try {
+    await request("close");
+    window.clearTimeout(timer);
+    window.clearInterval(keepAlive);
+    openScreen("install");
+    byId("back").hidden = true;
+    setLabel(byId("heading"), "Installatieprogramma afgesloten");
+    setLabel(byId("intro"), "Je kunt dit venster sluiten.");
+    form.hidden = true;
+    exit.disabled = true;
+    window.close();
+  } catch (error) {
+    setLabel(byId("menu-error"), error.message);
+    byId("menu-error").hidden = false;
+  }
+});
+
+refresh();

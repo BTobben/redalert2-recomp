@@ -112,12 +112,22 @@ static volatile uint32_t g_main_menu;            /* its window, the last time it
 static uint32_t g_t0;
 
 /* user32's dialog hook: on the game's thread, holding the machine */
+#include "recomp_target.h"
+#if defined(RA2_TARGET_GAME) && defined(__linux__) && !defined(__EMSCRIPTEN__)
+#include "motion.h"
+#endif
+#ifdef RA2_TARGET_GAME
+static void place_display_button(uint32_t h, uint32_t id);
+#endif
 static void dialog_created(uint32_t h, uint32_t id) {
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < MAX_DLG; i++)
         if (!g_dlg[i].h || !hle_is_window(g_dlg[i].h)) { g_dlg[i].h = h, g_dlg[i].id = (int)id; break; }
     pthread_mutex_unlock(&g_lock);
     __sync_fetch_and_add(&g_dialogs_opened, 1);
+#ifdef RA2_TARGET_GAME
+    place_display_button(h,id);
+#endif
     fprintf(stderr, "[dialog] open 0x%X\n", id);
     if (id == 0xE2 && !__sync_lock_test_and_set(&g_menu_open, 1)) g_t0 = now_ms();
     if (id == 0xE2) g_main_menu = h;
@@ -204,7 +214,179 @@ static void click(uint32_t h, uint32_t lp) {
 /* press(): the button's own button-up taken off the queue, and its BN_CLICKED */
 static volatile uint32_t g_watch_btn;
 static volatile int g_watch_ctrl, g_watch_up, g_watch_cmd;
+#ifdef RA2_TARGET_GAME
+typedef uint32_t display_window;
+#include "display_buttons.h"
+extern uint32_t hle_create_window(uint32_t, const char *, const char *, uint32_t,
+    int, int, int, int, uint32_t, uint32_t, uint32_t, uint32_t);
+
+static display_window display_child(display_window h,int id) { return hle_dialog_item(h,id); }
+static display_rect display_bounds(display_window h) {
+    int l=0,t=0,r=0,b=0;
+    hle_window_screen_rect(h,&l,&t,&r,&b);
+    return (display_rect){l,t,r-l,b-t};
+}
+static display_window display_relative(display_window h,int first) {
+    uint32_t args[] = {h, first ? 5 : 2}; /* GW_CHILD / GW_HWNDNEXT */
+    return hle_call_guest(hle_resolve("GetWindow"),2,args);
+}
+static void display_create(display_window h,int id) {
+    /* WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_OWNERDRAWFIXED | CBS_DROPDOWNLIST */
+    hle_create_window(4,"ComboBox","",0x50010213,0,0,180,148,h,id,0,0);
+}
+static void display_position(display_window h,display_rect r) {
+    uint32_t args[] = {h,0,r.x,r.y,r.w,r.h,0x14};
+    hle_call_guest(hle_resolve("SetWindowPos"),7,args);
+}
+static void display_add_choice(display_window h,const char *label) {
+    uint32_t mark = hle_scratch_mark();
+    hle_send(h,WW_COMBO_APPEND,0,hle_scratch_copy(label,strlen(label)+1));
+    hle_scratch_release(mark);
+}
+static int display_combo_message(display_window h,unsigned message,unsigned value) {
+    return (int32_t)hle_send(h,message,value,0);
+}
+/* The original window procedure forwards WM_COMMAND through several
+ * subclasses. Consume our IDs at the outermost window procedure. */
+static struct { uint32_t hwnd, previous; } display_procs[MAX_DLG];
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#define RA2_ZOOM_DIALOG 1
+enum { KEYBOARD_DIALOG = 0xA3, KEYBOARD_CATEGORY = 1223,
+       KEYBOARD_DESCRIPTION_BOX = 1769, KEYBOARD_DESCRIPTION_TEXT = 1227, KEYBOARD_RESET = 1232 };
+extern void menu_keyboard_dialog(uint32_t);
+extern void menu_zoom_restore_defaults(void);
+static uint32_t keyboard_window, category_popup;
+static display_rect category_rect;
+static struct {
+    uint32_t surface;
+    uint16_t *pixels;
+    size_t capacity;
+} category_backdrop[4];
+
+static void keyboard_category_backdrop(uint32_t popup, int save) {
+    /* ComboDropWin draws into AlternateSurface before the dialog's blit. */
+    static const uint32_t layers[] = {0x00839950u, 0x00839954u, 0x00839958u, 0x00839964u};
+    if (save) category_rect = display_bounds(popup);
+    display_rect box = category_rect;
+    if (box.x < 0 || box.y < 0 || box.w < 1 || box.h < 1 || box.w > 800 || box.h > 600) return;
+    for (size_t i = 0; i < sizeof layers / sizeof *layers; ++i) {
+        uint32_t layer = MEM32(layers[i]);
+        uint32_t object = layer ? MEM32(layer + 0x1C) : 0;
+        if (save) category_backdrop[i].surface = 0;
+        else if (object != category_backdrop[i].surface) continue;
+        uint8_t *base;
+        int w,h,pitch,bpp;
+        if (!object || !hle_dd_surface_pixels(object,&base,&w,&h,&pitch,&bpp) || bpp != 16 ||
+            box.x + box.w > w || box.y + box.h > h) continue;
+        size_t count = (size_t)box.w * box.h;
+        if (save && count > category_backdrop[i].capacity) {
+            uint16_t *data = realloc(category_backdrop[i].pixels,count * sizeof *data);
+            if (!data) continue;
+            category_backdrop[i].pixels = data;
+            category_backdrop[i].capacity = count;
+        }
+        for (int y = 0; y < box.h; ++y) {
+            uint8_t *row = base + (size_t)(box.y + y) * pitch + box.x * 2;
+            uint16_t *saved = category_backdrop[i].pixels + (size_t)y * box.w;
+            if (save) memcpy(saved,row,(size_t)box.w * 2);
+            else memcpy(row,saved,(size_t)box.w * 2);
+        }
+        category_backdrop[i].surface = save ? object : 0;
+    }
+}
+
+static void keyboard_description(uint32_t dialog, int show) {
+    const int controls[] = { KEYBOARD_DESCRIPTION_BOX, KEYBOARD_DESCRIPTION_TEXT };
+    for (size_t i = 0; i < sizeof controls / sizeof *controls; ++i) {
+        uint32_t child = display_child(dialog, controls[i]);
+        if (!child) continue;
+        uint32_t args[] = {child,show ? 5u : 0u};
+        hle_call_guest(hle_resolve("ShowWindow"),2,args);
+    }
+    if (show) {
+        uint32_t args[] = {dialog,0,0,0x85}; /* invalidate, erase, include children */
+        hle_call_guest(hle_resolve("RedrawWindow"),4,args);
+    }
+}
+#endif
+
+static void display_wndproc(void) {
+    uint32_t args[4];
+    for (int i=0;i<4;i++) args[i] = MEM32(g_esp + 4*(i+1));
+    uint32_t result = 0;
+    if (args[1] == WM_COMMAND && display_command(args[0],args[2],args[3])) result = 1;
+    else {
+        for (int i=0;i<MAX_DLG;i++) {
+            if (display_procs[i].hwnd != args[0]) continue;
+            uint32_t previous = display_procs[i].previous;
+#if RA2_ZOOM_DIALOG
+            int keyboard = args[0] == keyboard_window;
+            unsigned command = args[2] & 0xFFFF, notification = args[2] >> 16;
+#endif
+            result = hle_call_guest(previous,4,args);
+#if RA2_ZOOM_DIALOG
+            if (keyboard && args[1] == WM_COMMAND && command == KEYBOARD_RESET && notification == 0)
+                menu_zoom_restore_defaults();
+            if (args[0] == keyboard_window && args[1] == 0x0082) {
+                category_popup = keyboard_window = 0;
+                menu_keyboard_dialog(0);
+            }
+#endif
+            if (args[1] == 0x0082) display_procs[i].hwnd = 0; /* WM_NCDESTROY */
+            break;
+        }
+    }
+    g_eax = result;
+    g_esp += 20;
+}
+static const win32hle_shim display_shims[] = {{"RA2DisplayWindowProc",display_wndproc},{NULL,NULL}};
+static void place_display_button(uint32_t h,uint32_t id) {
+    int display = display_dialog(id) && display_child(h, DISPLAY_FILTER);
+    int keyboard = 0;
+#if RA2_ZOOM_DIALOG
+    keyboard = id == KEYBOARD_DIALOG && display_child(h, KEYBOARD_CATEGORY);
+#endif
+    if (display || keyboard) {
+        for (int i=0;i<MAX_DLG;i++) {
+            if (display_procs[i].hwnd && hle_is_window(display_procs[i].hwnd)) continue;
+            uint32_t args[] = {h,(uint32_t)-4,hle_resolve("RA2DisplayWindowProc")};
+            display_procs[i].previous = hle_call_guest(hle_resolve("SetWindowLongA"),3,args);
+            display_procs[i].hwnd = h;
+            break;
+        }
+        if (display) {
+            display_layout(h,id);
+            display_rect r = display_bounds(display_child(h, DISPLAY_FILTER));
+            fprintf(stderr, "[display] filter in 0x%X at %d,%d %dx%d\n", id, r.x, r.y, r.w, r.h);
+        }
+#if RA2_ZOOM_DIALOG
+        if (keyboard) {
+            keyboard_window = h;
+            menu_keyboard_dialog(h);
+        }
+#endif
+    }
+}
+#endif
 static void watch(uint32_t h, uint32_t m, uint32_t w, uint32_t l) {
+#ifdef RA2_TARGET_GAME
+#if RA2_ZOOM_DIALOG
+    /* Westwood opens its own popup window and only sends a selection-change
+     * notification. The description panel occupies the same part of the picture. */
+    if (keyboard_window && m == 0x0018 && w && !strcasecmp(hle_window_class(h), "ComboDropWin")) {
+        category_popup = h;
+        keyboard_category_backdrop(h,1);
+        keyboard_description(keyboard_window,0);
+    } else if (keyboard_window && h == category_popup && ((m == 0x0018 && !w) || m == 0x0082)) {
+        category_popup = 0;
+        keyboard_category_backdrop(h,0);
+        keyboard_description(keyboard_window,1);
+    }
+#endif
+    if (m == 0x0110) {
+        display_init(h);
+    }
+#endif
     if (!g_watch_btn) return;
     if (m == WM_LBUTTONUP && h == g_watch_btn) g_watch_up++;
     if (m == WM_COMMAND && l == g_watch_btn && (int)(w & 0xFFFF) == g_watch_ctrl && (w >> 16) == 0) g_watch_cmd++;
@@ -408,6 +590,9 @@ static void *script(void *unused) {
 
 void script_start(void) {
     pthread_t t;
+#ifdef RA2_TARGET_GAME
+    win32hle_register(display_shims);
+#endif
     hle_dialog_hook = dialog_created;
     hle_proc_hook = watch;
     pthread_create(&t, NULL, dialog_poller, NULL);

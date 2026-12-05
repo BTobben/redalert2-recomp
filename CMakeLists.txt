@@ -47,7 +47,11 @@ endif()
 # memory.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
   find_package(PkgConfig REQUIRED)
-  pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND RA2_TARGET STREQUAL "game")
+    pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2>=2.0.18)
+  else()
+    pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+  endif()
   pkg_check_modules(SDL2_TTF REQUIRED IMPORTED_TARGET SDL2_ttf)
   # The Bink movies (intro, cutscenes) need ffmpeg; the rest of the game does
   # not. WITH_FFMPEG=OFF builds without it (no movies) so hosts where 32-bit
@@ -60,7 +64,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
   set(HLE ${PCRECOMP}/runtime/win32hle)
   file(GLOB HLE_SOURCES CONFIGURE_DEPENDS "${HLE}/*.c")
   list(FILTER HLE_SOURCES EXCLUDE REGEX "_selftest\.c$|/[.]_[^/]*$")
-  add_executable(ra2 src/linux/main.c src/linux/blowfish.c src/linux/script.c src/linux/mods.c src/linux/menu.c src/runtime/hdvox.c src/runtime/queuefive.c src/runtime/gridkeys.c src/runtime/bsurface.c ${HLE_SOURCES} ${GEN_SOURCES})
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND RA2_TARGET STREQUAL "game")
+    include(cmake/linux-motion.cmake)
+  endif()
+  add_executable(ra2 src/linux/main.c src/linux/blowfish.c src/linux/script.c src/linux/mods.c src/linux/menu.c src/runtime/hdvox.c src/runtime/hdart.c src/runtime/queuefive.c src/runtime/gridkeys.c src/runtime/bsurface.c ${HLE_SOURCES} ${GEN_SOURCES})
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(ra2 PRIVATE src/linux/texture_upload.c)
+    if(RA2_TARGET STREQUAL "game")
+      target_sources(ra2 PRIVATE src/linux/motion.c)
+    else()
+      set_property(SOURCE "${HLE}/screen.c" APPEND PROPERTY COMPILE_DEFINITIONS
+        SDL_UpdateTexture=ra2_update_texture SDL_DestroyTexture=ra2_destroy_texture)
+    endif()
+  endif()
   target_include_directories(ra2 PRIVATE src/linux src/runtime ${GEN_DIR} ${HLE} ${PCRECOMP}/runtime/recomp32)
   target_compile_definitions(ra2 PRIVATE RECOMP_RETADDR=0u RECOMP_LOCAL_REGS)
   # win32hle runs one guest thread at a time (its machine lock), so indirect
@@ -119,6 +135,7 @@ add_executable(ra2
   src/runtime/oracle.c
   src/runtime/present.c
   src/runtime/hdvox.c
+  src/runtime/hdart.c
   src/runtime/queuefive.c
   src/runtime/gridkeys.c
   src/runtime/bsurface.c
@@ -151,7 +168,8 @@ if(MSVC_VERSION GREATER_EQUAL 1950)
   string(APPEND GEN_OPT ";/d2SSAOptimizer-")
 endif()
 set_source_files_properties(${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS "/w;${GEN_OPT}")
-set_source_files_properties(src/runtime/host.c src/runtime/audio_wasapi.c src/runtime/input.c src/runtime/mods.c src/runtime/oracle.c src/runtime/present.c src/runtime/hdvox.c src/runtime/queuefive.c src/runtime/battleinfo.c PROPERTIES COMPILE_OPTIONS "/W3")
+set_source_files_properties(src/runtime/host.c src/runtime/audio_wasapi.c src/runtime/input.c src/runtime/mods.c src/runtime/oracle.c src/runtime/present.c src/runtime/hdvox.c src/runtime/hdart.c src/runtime/queuefive.c src/runtime/battleinfo.c PROPERTIES COMPILE_OPTIONS "/W3")
+set_source_files_properties(src/runtime/hdart.c PROPERTIES COMPILE_OPTIONS "/W3;/std:c11")
 target_link_libraries(ra2 PRIVATE user32 gdi32 kernel32 ole32 uuid ddraw dxguid winmm d3d11 dxgi shell32)
 
 option(RA2_TRACE "record a ring buffer of lifted function entries" OFF)

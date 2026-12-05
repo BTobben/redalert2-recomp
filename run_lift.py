@@ -23,10 +23,12 @@ disassembler pass names them, and an unresolved slot answers eax = 0.
     py -3 run_lift.py --all
 """
 import argparse
+import filecmp
 import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -234,6 +236,44 @@ HD_VOXEL_PATCHES_GAME = {
                               .replace('esp + 0x4C + 4', 'esp + 0x48 + 4')
     for va, c in HD_VOXEL_PATCHES.items()
 }
+
+
+def hd_artwork_patches():
+    """Track original RA2 1.006 artwork through unscaled surface copies."""
+    copy = ('extern void ra2_hd_art_copy(uint32_t, uint32_t, uint32_t, uint32_t); ')
+    shape = ('extern void ra2_hd_shape(uint32_t, uint32_t, int, uint32_t, uint32_t, uint32_t, uint32_t); ')
+    def draw_shape(args):
+        frame = 'esp+0x%x' % args
+        return ('{ ' + shape + 'if (!MEM32(' + frame + '+0xA4)) ra2_hd_shape(ecx, '
+                'MEM32(' + frame + '+0x80), (int)MEM32(' + frame + '+0x84), '
+                'MEM32(esp), MEM32(esp+12), edx, MEM32(esp+16)); }')
+    return {
+        # Draw_Shape is about to call the normal or RLE surface blitter.
+        0x0049F2DA: draw_shape(48),
+        0x0049F36E: draw_shape(36),
+        # BitFont's fully visible glyph path has the decoded monochrome
+        # rows, original colour and exact surface position before drawing.
+        0x00431BD0: ('\n#if defined(__linux__) && !defined(__EMSCRIPTEN__)\n'
+                     '{ extern void ra2_hd_glyph(uint32_t, uint32_t, int, int, int, uint32_t, int, uint16_t); '
+                     'uint32_t font = MEM32(esp+0x10); '
+                     'ra2_hd_glyph(edx, ebp, (int)MEM32(font+0x10), (int)MEM32(esp+0x50), (int)eax, '
+                     'MEM32(esp+0x14), (int)MEM32(font+0x18), MEM16(esp+0x44)); }\n'
+                     '#endif\n'),
+        # Read_PCX_File returns the decoded surface before a caller chooses
+        # whether to cache it as an indexed or a converted bitmap.
+        0x0060D764: ('{ extern void ra2_hd_pcx_read(uint32_t, uint32_t, uint32_t); '
+                     'ra2_hd_pcx_read(MEM32(esp+0x14), eax, MEM32(esp+0x34)); }'),
+        # SurfaceCacheClass::CachePCX has built the final BSurface. eax is the
+        # input filename and ebp is the cached surface (including conversion).
+        0x0068C880: ('{ extern void ra2_hd_pcx_cached(uint32_t, uint32_t); '
+                     'ra2_hd_pcx_cached(eax, ebp); }'),
+        # DSurface and XSurface::Blit_From, after reserving the local variables.
+        0x004AAFD0: '{ ' + copy + 'ra2_hd_art_copy(ecx, MEM32(esp+0x94), MEM32(esp+0x8C), MEM32(esp+0x98)); }',
+        0x00775060: '{ ' + copy + 'ra2_hd_art_copy(ecx, MEM32(esp+0x2C), MEM32(esp+0x24), MEM32(esp+0x30)); }',
+        0x00434B40: HD_VOXEL_PATCHES_GAME[0x00434B40] + (
+            ' { ' + copy + 'ra2_hd_art_copy(ecx, MEM32(esp+0x50), MEM32(esp+0x4C), MEM32(esp+0x58)); }'
+        ),
+    }
 
 
 MODERN_CONTROLS_TARGETS = {
@@ -499,11 +539,12 @@ def clip_line_patches(target):
 # running....Bail!"). The Steam and EA App release has both as `mov al, 1; ret`
 # (docs/RECON.md); a retail exe of the same build (the same PE timestamp, so the
 # same addresses) keeps the bodies, and there is no launcher here to answer.
-# game.exe has the pair at 0x004918F0 and 0x00491930. Both return 1 here, as
-# the Steam build's do.
-LAUNCHER_SITES = {   # the check, the notify
+# Retail game.exe also validates the launcher response after a match starts.
+# The recompiled host starts the game directly and has no separate launcher
+# to answer this third check.
+LAUNCHER_SITES = {
     'gamemd': (0x0049F5C0, 0x0049F620),
-    'game': (0x004918F0, 0x00491930),
+    'game': (0x004918F0, 0x00491930, 0x00491A10),
 }
 
 
@@ -525,7 +566,7 @@ def bsurface_fast_patches(target):
 
 def launcher_patches(target):
     return {va: '@replace:SET_LO8(eax, 1); RECOMP_FLAGS_OUT(); esp += 4; { RECOMP_REGS_OUT(); return; } '
-                '/* launcher check 0x%08X -> mov al, 1; ret, as the Steam build (run_lift.py LAUNCHER_SITES) */' % va
+                '/* legacy launcher check 0x%08X (run_lift.py LAUNCHER_SITES) */' % va
             for va in LAUNCHER_SITES[target]}
 
 
@@ -646,6 +687,102 @@ def battle_info_patches(target, code, cs):
     }
 
 
+def shell_mode_patches():
+    """RA2's own shell/battle mode switch, with the original 800x600 menu art."""
+    patches = {
+        # Default of [Video] AllowModeToggle. An explicit setting still wins.
+        0x0068E9C3: '@replace:PUSH32(esp, 1); /* default to separate shell and battlefield modes */',
+        0x006901B1: '@replace:ebx = 800; esi = 600; /* initial shell size */',
+        # At a scenario transition the front end can already have released its
+        # art. Its geometry is built again when the menu assets are loaded.
+        0x005439E9: '@replace:if (MEM32(0xAC10E8)) { RECOMP_CALL(sub_006F33B0); } if (MEM8(0xAC11B0)) { RECOMP_CALL(sub_006F44D0); }',
+    }
+    # The command bar and the pause backplate are a second, faction-specific
+    # layout. Refresh them before TabClass binds the clickable gadgets.
+    # Keep the entire nested pause session in the artwork's original mode.
+    size = ('extern uint32_t ra2_zoom_size(uint32_t, uint32_t); '
+            'uint32_t size = ra2_zoom_size(MEM32(0xA40B38), MEM32(0xA40B3C)); ')
+    # SetDisplayMode recreates WWMouseClass. Reacquire the battlefield cursor
+    # only if it was captured before the resize (including after Resume).
+    resize = ('if ((size >> 16) != MEM32(0x839648) || (size & 65535) != MEM32(0x83964C)) { '
+              'uint32_t mouse = MEM32(0xB2AF5C); int captured = mouse && MEM8(mouse + 0x10); '
+              'ecx = size >> 16; edx = size & 65535; RECOMP_CALL(sub_005434E0); '
+              'ecx = MEM32(0xB2AF5C); if (captured && ecx && !MEM8(ecx + 0x10)) { '
+              'RECOMP_ICALL(MEM32(MEM32(ecx) + 0x18)); } } ')
+    patches[0x00481DCC] = (
+        '@replace:{ int shell = MEM32(0xA40D48) && MEM8(0xA40D0B); '
+        'if (shell && (MEM32(0x839648) != 800 || MEM32(0x83964C) != 600)) { '
+        'ecx = 800; edx = 600; RECOMP_CALL(sub_005434E0); } RECOMP_CALL(sub_00481850); '
+        'if (shell) { ' + size + resize + '} }')
+    # Fill the extra length of the folded strip from its own rendered metal
+    # edge before the game draws the right end cap. The stock SHP is fixed width.
+    patches[0x006A163B] = (
+        '{ extern void ra2_extend_closed_bar(uint32_t, int, int, int, int, int, int, int); '
+        'uint32_t surface = edi, rect = MEM32(0xAC11FC), art = MEM32(0xAC1048); '
+        'uint32_t vt = MEM32(surface), end = MEM32(0xAC1210); '
+        'int x = MEM32(rect) + (int16_t)MEM16(art + 2), right = MEM32(end); '
+        'if (x > 0 && x < right) { '
+        'uint32_t a = eax, c = ecx, d = edx; '
+        'ecx = surface; PUSH32(esp, 0); PUSH32(esp, 0); RECOMP_ICALL(MEM32(vt + 0x5C)); '
+        'uint32_t pixels = eax; '
+        'if (pixels) { ecx = surface; RECOMP_ICALL(MEM32(vt + 0x74)); '
+        'ra2_extend_closed_bar(pixels, eax, MEM32(surface + 4), MEM32(surface + 8), '
+        'x, right, MEM32(rect + 4), (int16_t)MEM16(art + 4)); '
+        'ecx = surface; RECOMP_ICALL(MEM32(vt + 0x60)); } '
+        'eax = a; ecx = c; edx = d; } }')
+    patches[0x006A18F7] = '@replace:ecx = MEM32(MEM32(0xAC11FC) + 4); /* current command bar row */'
+    patches[0x0065BF98] = '{ ' + size + 'eax = size >> 16; }'
+    patches[0x0065BFA5] = '{ ' + size + 'ecx = size & 65535; }'
+    patches[0x0065BFC7] = '{ ' + size + 'ecx = size >> 16; edx = size & 65535; }'
+    # ScrollClass uses the physical screen edge to start panning. A tactical
+    # click still uses the inverse of the presenter's Linux battlefield crop.
+    patches[0x00669EE8] = (
+        '\n#if defined(__linux__) && !defined(__EMSCRIPTEN__)\n'
+        '{ extern void ra2_edge_scroll_pointer(int *, int *); '
+        'int x = (int32_t)ebx + (int32_t)eax, y = (int32_t)esi + (int32_t)ecx; '
+        'ra2_edge_scroll_pointer(&x, &y); ebx = (uint32_t)x - eax; esi = (uint32_t)y - ecx; }\n'
+        '#endif\n')
+    # Use the visible crop for the radar's projection and its four size reads.
+    # Keep the tactical viewport globals shared by rendering and input intact.
+    patches[0x0063328E] = (
+        'int radar_width = (int32_t)MEM32(0x839638), radar_height = (int32_t)MEM32(0x83963C);\n'
+        '#if defined(__linux__) && !defined(__EMSCRIPTEN__)\n'
+        '{ extern void ra2_radar_viewport(int *, int *, int *, int *); '
+        'int x = (int32_t)MEM32(esp + 0x24), y = (int32_t)MEM32(esp + 0x28); '
+        'ra2_radar_viewport(&x, &y, &radar_width, &radar_height); '
+        'MEM32(esp + 0x24) = x; MEM32(esp + 0x28) = y; }\n'
+        '#endif\n')
+    patches[0x00633363] = '@replace:edx = radar_width; /* radar outline width */'
+    patches[0x00633393] = '@replace:ecx = radar_height; /* radar outline height */'
+    patches[0x006333B7] = '@replace:fp_push((double)radar_width); /* centre the radar outline */'
+    patches[0x006333C8] = '@replace:eax = radar_height; /* centre the radar outline */'
+    # Loading a saved scenario also enters this tick, even when it bypassed
+    # the usual switch away from the shell. Use the user's view immediately.
+    patches[0x00540684] = ('{ if (MEM8(0xA40D0B)) { '
+        'uint32_t a = eax, c = ecx, d = edx; ' + size + resize +
+        'eax = a; ecx = c; edx = d; } }')
+    # Campaign and skirmish use an uncapped zero-delay timer at Fastest.
+    # Limit only that speed, at the end of one simulation tick, independent
+    # of display refresh, draw cost, and the engine's network timer.
+    patches[0x00540684] += (
+        ' { extern void ra2_limit_battle_ticks(int); '
+        'uint32_t mode = MEM32(0xA3D298); '
+        'ra2_limit_battle_ticks((mode == 0 || mode == 5) && !MEM32(0x839998)); }')
+    # The three returns to the shell (including aborting a mission) share the
+    # same size check. Keep the original display-mode failure fallback.
+    for width_jump, height_jump, set_height, set_width, done in (
+        (0x0065D93E, 0x0065D94A, 0x0065D959, 0x0065D95E, 0x0065D97B),
+        (0x0065DF6F, 0x0065DF7B, 0x0065DF8A, 0x0065DF8F, 0x0065DFAC),
+        (0x0065E6E6, 0x0065E6F2, 0x0065E701, 0x0065E706, 0x0065E723),
+    ):
+        patches[width_jump] = ('@replace:if (MEM32(0x839648) == 800 && MEM32(0x83964C) == 600) '
+                               'goto L_%08X;' % done)
+        patches[height_jump] = '@replace:/* both dimensions checked above */'
+        patches[set_height] = '@replace:edx = 600;'
+        patches[set_width] = '@replace:ecx = 800;'
+    return patches
+
+
 def apply_patches(body, patches):
     """Add each patch's C after the line that lifts its instruction."""
     for va, c in patches.items():
@@ -697,10 +834,10 @@ def targets():
                      # by 50 reads as Yuri's Revenge's does.
                      patches=lambda code, cs: {**sidebar_rows_patches(code, cs, 0x0067B000, 0x00683000,
                                                                      (0x0083962C, 0x00ABCD64)),
-                                               **HD_VOXEL_PATCHES_GAME,
+                                               **HD_VOXEL_PATCHES_GAME, **hd_artwork_patches(),
                                                **modern_controls_patches('game'), **queue_five_patches('game'),
                                                **grid_keys_patches('game'), **clip_line_patches('game'), **launcher_patches('game'), **bsurface_fast_patches('game'),
-                                               **view_clamp_patches('game'),
+                                               **view_clamp_patches('game'), **shell_mode_patches(),
                                                **ui_scale_patches('game'),
                                                **battle_info_patches('game', code, cs)}),
     }
@@ -847,10 +984,10 @@ def main():
     patches = tgt['patches'](code, cs)
     print('[*] remaster patches: %d' % len(patches))
     lifter = Lifter(iat_map=iat, lifted=set(byaddr), precise_carry=True, precise_sbb=True)
-    os.makedirs(args.out, exist_ok=True)
-    for fn in os.listdir(args.out):                 # a smaller lift must not leave stale chunks
-        if fn.startswith('recomp_') and fn.endswith('.c'):
-            os.remove(os.path.join(args.out, fn))
+    destination = os.path.abspath(args.out)
+    os.makedirs(destination, exist_ok=True)
+    staged = tempfile.TemporaryDirectory(prefix='.lift-', dir=destination)
+    args.out = staged.name
     entries, chunk, idx, errors, dirty = [], [], 0, 0, 0
     ordered = sorted(byaddr)
     starts = {a for a in ordered if byaddr[a].get('entry_kind') != 'alias'}
@@ -968,6 +1105,18 @@ def main():
     json.dump(stats, open(tgt['stats'], 'w'), indent=1)
     write_target_header(args.out, args.target, tgt)
     open(os.path.join(args.out, 'lift_stamp.txt'), 'w').write(lifter_stamp() + '\n')
+    # Reuse unchanged generated C and headers. An update that touches a few
+    # guest functions should rebuild their objects, even on an older CPU.
+    names = set(os.listdir(args.out))
+    for name in sorted(names - {'lift_stamp.txt'}):
+        source, target = os.path.join(args.out, name), os.path.join(destination, name)
+        if not os.path.isfile(target) or not filecmp.cmp(source, target, shallow=False):
+            os.replace(source, target)
+    for name in set(os.listdir(destination)) - names:
+        if name.startswith('recomp_') and name.endswith('.c'):
+            os.remove(os.path.join(destination, name))
+    os.replace(os.path.join(args.out, 'lift_stamp.txt'), os.path.join(destination, 'lift_stamp.txt'))
+    staged.cleanup()
     print('=' * 60)
     print('  lifted %d   not-lifted stubs %d   errors %d   no terminator %d'
           % (len(chosen), len(stubs), errors, dirty))

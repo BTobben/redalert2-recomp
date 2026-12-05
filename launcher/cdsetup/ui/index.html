@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="nl" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="google" content="notranslate">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Red Alert 2 Recomp</title>
+  <link rel="icon" href="favicon.ico">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main class="installer" data-screen="home">
+    <div class="topbar">
+      <button id="back" type="button" hidden data-en="← Back to main menu">← Terug naar hoofdmenu</button>
+        <select id="language" aria-label="Taal" data-en-aria="Language">
+          <option value="nl" lang="nl">Nederlands</option>
+          <option value="en" lang="en">English</option>
+        </select>
+    </div>
+
+    <aside class="art" aria-hidden="true">
+      <div class="art-title">
+        <span>RED ALERT</span>
+        <strong>2</strong>
+      </div>
+    </aside>
+
+    <nav id="home-menu" aria-label="Hoofdmenu" data-en-aria="Main menu">
+      <div class="instrument" aria-hidden="true"><div class="instrument-glass"></div></div>
+      <div class="vents" aria-hidden="true"></div>
+      <button id="open-install" type="button" data-en="Install">Installeren</button>
+      <button id="open-update" type="button" data-en="Update">Updaten</button>
+      <button id="exit" type="button">Exit</button>
+      <p id="menu-error" role="alert" hidden></p>
+    </nav>
+
+    <section class="panel" id="update-panel" hidden>
+      <div class="eyebrow"><span></span> <span data-en="RECOMP UPDATE">RECOMP-UPDATE</span></div>
+      <h1 tabindex="-1" id="update-heading" data-en="Choose your game folder">Kies je gamelocatie</h1>
+      <p class="intro" id="location-intro" data-en="Select the folder containing your existing Red Alert 2 Recomp installation.">Kies de map van je bestaande Red Alert 2 Recomp-installatie.</p>
+      <form id="update-form">
+        <label id="candidate-label" for="candidates" hidden data-en="Detected installations">Gevonden installaties</label>
+        <select id="candidates" hidden><option value="" data-en="Select an installation">Kies een installatie</option></select>
+        <label for="location" data-en="Installation folder">Installatiemap</label>
+        <div class="location-field">
+          <input id="location" type="text" placeholder="Volledig pad naar Recomp" data-en-placeholder="Full path to Recomp" required spellcheck="false">
+          <button type="button" id="browse-location" data-en="Browse">Map kiezen</button>
+        </div>
+        <p id="update-status" role="status" hidden></p>
+        <div class="bottom"><button type="submit" class="primary" id="check-location" disabled data-en="Check folder">Locatie controleren</button></div>
+      </form>
+      <div id="maintenance" hidden>
+        <p id="patch-state" role="status"></p>
+        <p id="selected-location"></p>
+        <button id="apply-update" type="button" class="primary" data-en="Update">Updaten</button>
+        <details id="advanced-display">
+          <summary data-en="Advanced settings">Geavanceerde instellingen</summary>
+          <button type="button" class="link" id="change-location" data-en="Choose another folder">Andere map kiezen</button>
+          <details id="update-log" hidden><summary data-en="Build log">Bouwlog</summary><pre id="update-output"></pre></details>
+          <p id="linked-game" hidden></p>
+          <button id="placement-open" type="button" class="link" hidden data-en="Installation folder and shortcuts">Programmamap en snelkoppelingen</button>
+          <p id="placement-note" role="status" hidden></p>
+          <details id="backup-info" hidden><summary data-en="Backup folder">Back-upmap</summary><p id="backup-path"></p></details>
+          <p data-en="All five filters are included. Recomp starts with Sharp and remembers your choice. Press F10 to change it while playing.">Alle vijf filters zijn inbegrepen. Recomp begint met Scherp en onthoudt je keuze. Met F10 pas je die tijdens het spelen aan.</p>
+          <fieldset id="display-options">
+            <legend data-en="Display settings">Beeldinstellingen</legend>
+            <label for="resolution" data-en="Battlefield resolution">Resolutie van het slagveld</label>
+            <select id="resolution"><option value="" data-en="Keep current">Huidige behouden</option><option value="auto" data-en="Automatic (recommended)">Automatisch (aanbevolen)</option><option value="800x600">800 × 600</option><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option><option value="2560x1080">2560 × 1080</option><option value="2560x1440">2560 × 1440</option><option value="3440x1440">3440 × 1440</option></select>
+            <label for="filter" data-en="Upscaling filter">Upscalingfilter</label>
+            <select id="filter">
+              <option value="sharp" data-en="Sharp (default)">Scherp (standaard)</option><option value="smooth" data-en="Smooth">Vloeiend</option>
+              <option value="nearest" data-en="Nearest pixel">Dichtstbijzijnde pixel</option>
+              <option value="integer" data-en="Integer scaling">Gehele pixels</option><option value="crt">CRT</option></select>
+            <label for="window-mode" data-en="Game window">Spelvenster</label>
+            <select id="window-mode"><option value="" data-en="Keep current">Huidige behouden</option>
+              <option value="1" data-en="Fullscreen">Volledig scherm</option><option value="0" data-en="Windowed">Venster</option></select>
+            <button type="button" id="save-display" data-en="Save display settings">Beeldinstellingen opslaan</button>
+          </fieldset>
+          <p id="display-tip" data-en="Close the game before saving display settings.">Sluit het spel voordat je de beeldinstellingen opslaat.</p>
+          <p id="display-result" role="status" hidden></p>
+          <div id="hd-update"></div>
+          <details id="lossless" hidden><summary>Lossless Scaling · Windows</summary>
+            <p data-en="The separate Steam app scales the live game window. Prepare Recomp, then create a profile in Lossless Scaling for the executable below and enable Auto Scale.">De aparte Steam-app vergroot het spelvenster tijdens het spelen. Bereid Recomp voor, maak in Lossless Scaling een profiel voor het bestand hieronder en zet Auto Scale aan.</p>
+            <p id="profile-exe"></p>
+            <button type="button" id="external-scale" data-en="Prepare window for Lossless Scaling">Venster voorbereiden voor Lossless Scaling</button>
+            <a href="steam://rungameid/993090" data-en="Open Lossless Scaling in Steam">Lossless Scaling openen in Steam</a>
+          </details>
+          <details><summary data-en="CnCNet multiplayer">CnCNet-multiplayer</summary>
+            <p id="yuri-status"></p>
+            <a href="https://cncnet.org/red-alert-2/how-to-play" target="_blank" rel="noopener noreferrer" data-en="Official CnCNet setup guide ↗">Officiële CnCNet-handleiding ↗</a>
+          </details>
+        </details>
+      </div>
+    </section>
+
+    <div class="panel" id="panel" hidden>
+      <div class="eyebrow"><span></span> <span data-en="RECOMP SETUP">RECOMP-INSTALLATIE</span></div>
+      <h1 id="heading" tabindex="-1" data-en="Choose your discs">Kies je cd’s</h1>
+      <p class="intro" id="intro" data-en="Use the original English Red Alert 2 CDs or disc images.">Gebruik de originele Engelstalige cd’s of cd-images van Red Alert 2.</p>
+      <form id="setup">
+        <fieldset id="sources">
+          <div class="disc">
+            <label for="allied"><span class="disc-icon" aria-hidden="true"></span> <span data-en="Allied CD">Allied-cd</span> <small>CD 1</small></label>
+            <input id="allied" type="text" placeholder="Pad naar Allied-cd" data-en-placeholder="Path to Allied CD" spellcheck="false" autocomplete="off">
+            <div class="browse">
+              <button type="button" data-kind="folder" data-field="allied" data-en="Drive or folder">Station of map</button>
+              <button type="button" data-kind="image" data-field="allied" data-en="Disc image">Cd-image</button>
+            </div>
+          </div>
+          <div class="disc">
+            <label for="soviet"><span class="disc-icon red" aria-hidden="true"></span> <span data-en="Soviet CD">Soviet-cd</span> <small>CD 2</small></label>
+            <input id="soviet" type="text" placeholder="Pad naar Soviet-cd" data-en-placeholder="Path to Soviet CD" spellcheck="false" autocomplete="off">
+            <div class="browse">
+              <button type="button" data-kind="folder" data-field="soviet" data-en="Drive or folder">Station of map</button>
+              <button type="button" data-kind="image" data-field="soviet" data-en="Disc image">Cd-image</button>
+            </div>
+          </div>
+        </fieldset>
+        <details id="advanced-install">
+          <summary data-en="Advanced settings">Geavanceerde instellingen</summary>
+          <div class="media-note" id="media-note">
+            <span>ISO · MDF · MDS</span>
+            <button type="button" id="single" class="link" aria-controls="swap" aria-expanded="false" data-en="Using one drive?">Eén cd-station?</button>
+          </div>
+          <div id="swap" class="swap" hidden>
+            <p id="swap-hint" data-en="Insert the Allied CD and select its drive above. Then copy disc 1 so you can use the same drive for disc 2.">Plaats de Allied-cd en kies hierboven het station. Lees daarna cd 1 in om het station vrij te maken voor cd 2.</p>
+            <button type="button" id="capture" data-en="Copy disc 1">Lees cd 1 in</button>
+          </div>
+
+          <details id="patch-options">
+            <summary data-en="Use a local update file">Updatebestand gebruiken</summary>
+            <div class="patch-field">
+              <label for="patch" data-en="Official English 1.006 update">Officiële Engelstalige 1.006-update</label>
+              <input id="patch" type="text" placeholder="Optioneel · RA21006EN.EXE" data-en-placeholder="Optional · RA21006EN.EXE" spellcheck="false" autocomplete="off">
+              <button type="button" data-kind="patch" data-field="patch" data-en="Browse">Bestand kiezen</button>
+            </div>
+          </details>
+
+          <div id="hd-install"></div>
+          <button type="button" id="ready-display" class="link" hidden data-en="Display settings">Beeldinstellingen</button>
+          <button type="button" id="rebuild" class="link" hidden data-en="Rebuild">Opnieuw bouwen</button>
+          <details id="details" hidden>
+            <summary data-en="Installation log">Installatielog</summary>
+            <pre id="log" tabindex="0" aria-label="Installatielog" data-en-aria="Installation log"></pre>
+          </details>
+        </details>
+        <div id="progress-box" class="progress-box" hidden>
+          <div class="progress-label"><span id="phase" role="status"></span><span id="count"></span></div>
+          <progress id="progress" aria-label="Installatievoortgang" data-en-aria="Installation progress"></progress>
+          <span id="elapsed" class="elapsed"></span>
+        </div>
+        <p id="notice" class="notice" role="alert" hidden></p>
+
+        <div class="bottom">
+          <button type="submit" id="install" class="primary" disabled><span data-en="Install">Installeren</span> <span aria-hidden="true">→</span></button>
+          <button type="button" id="play" class="primary" hidden><span data-en="Play">Spelen</span> <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+    </div>
+  </main>
+  <dialog id="placement-dialog" aria-labelledby="placement-title">
+    <h2 id="placement-title"></h2>
+    <div id="copy-offer">
+      <p data-en="Your installation is in Downloads or on the Desktop. Copy it to your personal programs folder and continue updating there?">Je installatie staat in Downloads of op het bureaublad. Wil je het spel naar je persoonlijke programmamap kopiëren en daar verder updaten?</p>
+      <p data-en="Close the game first. Your current folder will be kept as a backup.">Sluit eerst het spel. Je huidige map blijft als reservekopie bewaard.</p>
+    </div>
+    <p id="existing-offer" data-en="A Recomp installation already exists in your programs folder. Continue with that installation?">Er staat al een Recomp-installatie in je programmamap. Wil je met die installatie verder?</p>
+    <p id="proposed-path" class="folder-path"></p>
+    <fieldset id="shortcut-options">
+      <legend data-en="Game shortcuts">Snelkoppelingen naar het spel</legend>
+      <label id="desktop-option"><input id="desktop-link" type="checkbox"> <span data-en="Desktop">Bureaublad</span></label>
+      <label id="menu-option"><input id="menu-link" type="checkbox"> <span data-en="Start menu">Startmenu</span></label>
+    </fieldset>
+    <p id="placement-status" role="status" hidden></p>
+    <div class="bottom">
+      <button id="placement-cancel" type="button" autofocus data-en="Continue here">Hier verdergaan</button>
+      <button id="placement-accept" type="button" class="primary"></button>
+    </div>
+  </dialog>
+  <template id="hd-panel">
+    <details>
+      <summary data-en="Prepare HD artwork">HD-artwork voorbereiden</summary>
+      <p data-en="Setup uses supported graphics from the local game files by default. You can also choose your own PNG folder. Red Alert 2 uses compatible images from the local 2× game pack.">Setup gebruikt standaard ondersteunde afbeeldingen uit de lokale spelbestanden. Je kunt ook een eigen PNG-map aanwijzen. Red Alert 2 gebruikt geschikte afbeeldingen uit het lokale 2×-spelpakket.</p>
+      <label data-hd-label="method" data-en="Scaling method">Methode</label>
+      <select data-hd-method>
+        <option value="auto" data-en="Automatic · recommended">Automatisch · aanbevolen</option>
+        <option value="cpu" data-en="Scale2x · CPU, offline">Scale2x · CPU, offline</option>
+        <option value="vulkan" data-en="Real-ESRGAN · Vulkan">Real-ESRGAN · Vulkan</option>
+        <option value="off" data-en="Skip HD artwork">HD-artwork overslaan</option>
+      </select>
+      <p data-hd-gpu hidden data-en="Real-ESRGAN downloads a model and requires Vulkan. If it is unavailable, the wizard uses the CPU.">Real-ESRGAN downloadt een model en gebruikt Vulkan. Als dat niet beschikbaar is, schakelt de wizard over op de CPU.</p>
+      <label data-hd-label="source" data-en="Custom PNG folder (optional)">Eigen PNG-map (optioneel)</label>
+      <div class="location-field">
+        <input type="text" spellcheck="false" autocomplete="off">
+        <button type="button" data-kind="hd-source" data-en="Browse">Map kiezen</button>
+      </div>
+      <button type="button" data-hd-run hidden data-en="Prepare HD artwork now">HD-artwork nu voorbereiden</button>
+      <p data-hd-status role="status" hidden></p>
+    </details>
+  </template>
+</body>
+</html>

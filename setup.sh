@@ -13,11 +13,13 @@
 #   ./setup.sh --force         # redo every step
 #   ./setup.sh --yes           # install what is missing without asking
 #   ./setup.sh --game-dir DIR  # the install to use, instead of searching Steam
+#   ./setup.sh --cd1 PATH --cd2 PATH  # prepare and build the base game from CDs
 #
 # It links game/ to the install (nothing is copied), builds the function
 # catalog, lifts and builds each game, and leaves a "<game> (recomp)" launcher
 # here (.command on a Mac, .sh on Linux). A rerun skips finished steps.
 set -e
+CALLER=$PWD
 cd "$(dirname "$0")"
 ROOT=$PWD
 FORCE=0
@@ -25,14 +27,27 @@ NATIVE=1
 GAMES="yr ra2"
 YES=0
 GAME_ARG=""
+CD1=""
+CD2=""
+CD_PATCH=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1 ;;
     --wine) NATIVE=0 ;;
     --yes) YES=1 ;;
     --game-dir) GAME_ARG=$2; shift ;;
+    --cd1|--cd2|--cd-patch)
+      [ $# -ge 2 ] || { echo "$1 requires a path." >&2; exit 2; }
+      path=$2
+      [[ "$path" == /* ]] || path="$CALLER/$path"
+      case "$1" in
+        --cd1) CD1=$path ;;
+        --cd2) CD2=$path ;;
+        --cd-patch) CD_PATCH=$path ;;
+      esac
+      shift ;;
     yr|ra2) GAMES=$1 ;;
-    *) echo "usage: ./setup.sh [yr|ra2] [--force] [--wine] [--yes] [--game-dir DIR]" >&2; exit 2 ;;
+    *) echo "usage: ./setup.sh [yr|ra2] [--force] [--wine] [--yes] [--game-dir DIR | --cd1 PATH --cd2 PATH [--cd-patch FILE]]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -41,9 +56,24 @@ MAC=0; [ "$(uname)" = Darwin ] && MAC=1
 say()  { printf '%s\n' "$*"; }
 # "[n/N] what": the installer's progress bar reads these, as Setup.cmd's.
 # The tools, finding the game when game/ isn't there yet, and four per game.
-STEP=0; STEPS=$((1 + 4 * $(set -- $GAMES; echo $#))); [ -e game ] || STEPS=$((STEPS + 1))
 step() { STEP=$((STEP + 1)); printf '\n\033[36m[%d/%d] %s\033[0m\n' "$STEP" "$STEPS" "$*"; }
 fail() { printf '\n\033[31mSetup stopped: %s\033[0m\n' "$*" >&2; exit 1; }
+CD_SETUP=0
+if [ -n "$CD1$CD2$CD_PATCH" ]; then
+  [ -n "$CD1" ] && [ -n "$CD2" ] || fail "give both --cd1 and --cd2."
+  [ -z "$GAME_ARG" ] && [ "$GAMES" != yr ] || fail "CD setup is for base Red Alert 2 and takes the two discs as its source."
+  [ "$MAC" = 0 ] && [ "$NATIVE" = 1 ] && [ "$(uname -m)" = x86_64 ] ||
+    fail "CD setup here needs native x86-64 Linux. On Windows use Setup.cmd."
+  CD_SETUP=1
+fi
+CD_LINUX64=0
+if [ "$CD_SETUP" = 1 ] || { [ "$MAC" = 0 ] && [ "$NATIVE" = 1 ] && [ -f game/.recomp-cd.json ]; }; then
+  [ "$GAMES" != yr ] || fail "the retail CDs supply Red Alert 2, not Yuri's Revenge."
+  GAMES=ra2
+  CD_LINUX64=1
+fi
+STEP=0; STEPS=$((1 + 4 * $(set -- $GAMES; echo $#)))
+if [ "$CD_SETUP" = 1 ] || [ ! -e game ]; then STEPS=$((STEPS + 1)); fi
 # confirm: always asks (a licence); ask: --yes answers it
 confirm() { read -r -p "$1 [Y/n] " r; [[ ! $r =~ ^[nN] ]]; }
 ask()  { [ "$YES" = 1 ] && { say "$1 yes"; return 0; }; confirm "$1"; }
@@ -68,6 +98,14 @@ if [ "$MAC" = 1 ]; then
     ask "  Install ${need[*]} with Homebrew?" || fail "${need[*]} are required."
     brew install "${need[@]}"
   fi
+elif [ "$CD_LINUX64" = 1 ]; then
+  for t in cc cmake ninja python3 pkg-config; do
+    have "$t" || fail "install $t before running setup."
+  done
+  pc=(sdl2 SDL2_ttf)
+  [ "${WITH_FFMPEG:-1}" = 0 ] || pc+=(libavformat libavcodec libswresample libavutil)
+  pkg-config --exists "${pc[@]}" ||
+    fail "install the 64-bit development libraries for ${pc[*]} (on Arch: sdl2-compat, sdl2_ttf and ffmpeg)."
 elif [ "$NATIVE" = 1 ]; then
   # gcc that builds 32-bit; SDL2, SDL2_ttf and ffmpeg (the Bink movies) for i386
   need=()
@@ -202,6 +240,17 @@ fi
 
 # ---------------------------------------------------------------- the game
 GAME_SUB="steamapps/common/Command & Conquer Red Alert II"
+if [ "$CD_SETUP" = 1 ]; then
+  step "Preparing Red Alert 2 from the two CD discs or images"
+  cd_args=(--cd1 "$CD1" --cd2 "$CD2" --output "$ROOT/game")
+  [ -z "$CD_PATCH" ] || cd_args+=(--patch "$CD_PATCH")
+  "$PY" tools/cd_install.py "${cd_args[@]}" || fail "could not prepare the CD files."
+fi
+is_install() {
+  [ -n "$1" ] || return 1
+  [[ " $GAMES " != *" ra2 "* ]] || [ -f "$1/game.exe" ] || return 1
+  [[ " $GAMES " != *" yr "* ]] || [ -f "$1/gamemd.exe" ] || return 1
+}
 if [ ! -e game ]; then
   found=""
   if [ "$MAC" = 1 ]; then
@@ -222,13 +271,13 @@ if [ ! -e game ]; then
   fi
   [ -n "$GAME_ARG" ] && candidates=("$GAME_ARG")
   for d in "${candidates[@]}"; do
-    [ -f "$d/gamemd.exe" ] && [ -f "$d/game.exe" ] && { found=$d; break; }
+    is_install "$d" && { found=$d; break; }
   done
-  [ -z "$found" ] && [ -n "$GAME_ARG" ] && fail "no gamemd.exe and game.exe in $GAME_ARG."
+  [ -z "$found" ] && [ -n "$GAME_ARG" ] && fail "the executable for $GAMES was not found in $GAME_ARG."
   [ -z "$found" ] && [ "$YES" = 1 ] && fail "Red Alert 2 was not found in Steam. Give its folder with --game-dir."
   while [ -z "$found" ]; do
-    read -r -p "  The folder holding gamemd.exe and game.exe: " found
-    [ -f "$found/gamemd.exe" ] && [ -f "$found/game.exe" ] || { say "  Not there."; found=""; }
+    read -r -p "  The game folder for $GAMES: " found
+    is_install "$found" || { say "  Not there."; found=""; }
   done
   ln -s "$found" game
 fi
@@ -251,6 +300,11 @@ for g in $GAMES; do
     name="Red Alert 2"; exe=game.exe; target=game; work=work/game; gen=src/recomp/gen_game; build=build-game
   fi
   mkdir -p "$work"
+  if [ "$CD_LINUX64" = 1 ]; then
+    cd_digest=$("$PY" -c 'from pathlib import Path; import hashlib; print(hashlib.sha256(Path("game/game.exe").read_bytes()).hexdigest())')
+    if [ "$cd_digest" != "$(cat "$work/cd-source.sha256" 2>/dev/null || true)" ]; then FORCE=1; fi
+    [ "$FORCE" = 0 ] || rm -f "$work/cd-source.sha256"
+  fi
   step "$name: analysing $exe"
   if done_already "$work/rtti_seeds.json"; then say "  done (skipping)"; else
     "$PY" "$T/pe/pe_analyze.py" "game/$exe" --json "$work/pe_analysis.json" >/dev/null
@@ -271,7 +325,17 @@ for g in $GAMES; do
     "$PY" run_lift.py --all --target "$target" > "$work/lift.log" 2>&1 || fail "see $work/lift.log"
     grep "lifted" "$work/lift.log" | tail -1
   fi
-  if [ "$NATIVE" = 1 ]; then
+  if [ "$CD_LINUX64" = 1 ]; then printf '%s\n' "$cd_digest" > "$work/cd-source.sha256"; fi
+  if [ "$CD_LINUX64" = 1 ]; then
+    lbuild=build-linux64-game
+    step "$name: building $lbuild/ra2 (10 to 30 minutes)"
+    [ "$FORCE" = 1 ] && rm -rf "$lbuild"
+    {
+      cmake -S . -B "$lbuild" -G Ninja -DRA2_TARGET="$target" -DPCRECOMP="$PCRECOMP" \
+            -DRA2_MEM_BASE=0x100000000000ull -DWITH_FFMPEG="${WITH_FFMPEG:-1}" &&
+      cmake --build "$lbuild" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+    } > "$work/build-linux64.log" 2>&1 || fail "the build failed: see $work/build-linux64.log"
+  elif [ "$NATIVE" = 1 ]; then
     os=$([ "$MAC" = 1 ] && echo macos || echo linux)
     lbuild=${build/build/build-$os}
     step "$name: building $lbuild/ra2 (10 to 30 minutes)"
@@ -310,6 +374,19 @@ EOF
   chmod +x "$launcher"
   say "  $launcher"
 done
+
+if [[ " $GAMES " == *" ra2 "* ]] && [ "${RECOMP_LAUNCHER:-}" != 1 ] && [ "${RA2_HD_METHOD:-auto}" != off ]; then
+  say "Preparing local HD artwork"
+  if command -v go >/dev/null 2>&1; then
+    go -C launcher/cdsetup run . --prepare-hd "$ROOT" --hd-method "${RA2_HD_METHOD:-auto}" ||
+      say "HD artwork preparation did not finish. You can retry it with the installer."
+  elif [ -x ./RedAlert2-Setup-Linux ]; then
+    ./RedAlert2-Setup-Linux --prepare-hd "$ROOT" --hd-method "${RA2_HD_METHOD:-auto}" ||
+      say "HD artwork preparation did not finish. You can retry it with the installer."
+  else
+    say "The Recomp installer or Go 1.22 is needed to prepare the optional HD artwork."
+  fi
+fi
 
 printf '\n\033[32mDone.\033[0m Run a "(recomp)" launcher here to play; %s.\n' \
   "$([ "$NATIVE" = 1 ] && echo "F12 changes the scaling, F11 is fullscreen" || echo "F10 opens the settings")"

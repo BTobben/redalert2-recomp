@@ -130,6 +130,19 @@ static int g_scale = 2, g_stride = 512;   /* N, and 256*N (ra2_vox_hd row) */
  * memo and changing N under a render in progress raced it (issue #34). */
 static volatile LONG g_scale_want;
 int ra2_vox_scale(void) { LONG n = g_scale_want; return n ? (int)n : g_scale; }
+/* Shared choice order for F10 and the game's own graphics menus. */
+int ra2_vox_mode(void) {
+    if (!ra2_vox_hd_show) return 0;
+    if (ra2_vox_aa) return 3;
+    return ra2_vox_scale() == 3 ? 2 : 1;
+}
+void ra2_vox_set_mode(int index) {
+    if (index < 0 || index > 3) return;
+    if (index != 0) ra2_vox_set_scale(index == 2 ? 3 : 2);
+    ra2_vox_aa = index == 3;
+    ra2_vox_hd_show = index != 0;
+}
+
 void ra2_vox_set_scale(int n);            /* defined at the end; resets what was built at the old N */
 static void scale_apply(void);
 
@@ -890,13 +903,14 @@ static int g_ov_bx0, g_ov_by0, g_ov_bx1, g_ov_by1;   /* last call's 1x write bbo
 static int g_ov_w, g_ov_h, g_ov_d;                     /* the size and scale ov was last laid out at */
 static long g_ov_stale;                                /* opaque ov pixels outside the records (RA2_HDVOX_CHECK) */
 
-int hdvox_overlay(const uint8_t* frame16, int pitch, int w, int h, uint32_t* ov, int n,
+int hdvox_overlay(const uint8_t* frame16, int pitch, int w, int h, uint32_t* ov, int n, int single_sample,
                   int* odx, int* ody, int* odw, int* odh) {
     *odx = *ody = *odw = *odh = 0;
     if (!HD_LIVE || !g_pub_lock_init || !g_arena[0]) return 0;
     EnterCriticalSection(&g_pub_lock);
     int N = g_scale, NN = N * N;
-    int D = ra2_vox_aa ? 1 : N;       /* display scale: 1x averaged (AA) or Nx subpixels */
+    int aa = ra2_vox_aa || single_sample == 2;
+    int D = single_sample == 3 ? 2 : aa || single_sample == 1 ? 1 : N;
     int W = D * w;                    /* the ov buffer's row stride, in pixels */
     if (N > n) { LeaveCriticalSection(&g_pub_lock); return 0; }   /* larger than the caller sized ov for */
     bgrx_ready();
@@ -943,7 +957,7 @@ int hdvox_overlay(const uint8_t* frame16, int pitch, int w, int h, uint32_t* ov,
     if (cy1 > h) cy1 = h;
     g_ov_bx0 = bx0, g_ov_by0 = by0, g_ov_bx1 = bx1, g_ov_by1 = by1;
     if (fresh) cx0 = cy0 = 0, cx1 = w, cy1 = h;          /* upload all of it */
-    if (cx1 <= cx0 || cy1 <= cy0) { LeaveCriticalSection(&g_pub_lock); return D; }  /* empty */
+    if (cx1 <= cx0 || cy1 <= cy0) { LeaveCriticalSection(&g_pub_lock); return 0; }
     for (int y = D * cy0; y < D * cy1; y++)
         memset(ov + (size_t)y * W + D * cx0, 0, (size_t)(cx1 - cx0) * D * 4);
     /* the units' Nx pixels, older set first (pub over prev), where the frame
@@ -965,16 +979,29 @@ int hdvox_overlay(const uint8_t* frame16, int pitch, int w, int h, uint32_t* ov,
                 for (int i = 0; i < rw; i++) {
                     int x = r->x + i, k = j * rw + i;
                     if (x < 0 || x >= w || !m[k] || row[x] != E[k]) continue;
-                    if (D == 1) {                 /* average the N*N subpixels -> one AA'd pixel */
+                    if (aa) {                     /* average the N*N subpixels -> one AA'd pixel */
                         uint32_t rs = 0, gs = 0, bs = 0;
                         for (int q = 0; q < NN; q++) {
                             uint32_t c = bgrx(O[k * NN + q]);
                             rs += (c >> 16) & 0xFF; gs += (c >> 8) & 0xFF; bs += c & 0xFF;
                         }
-                        base[x] = 0xFF000000u | (rs / NN << 16) | (gs / NN << 8) | (bs / NN);
-                    } else
-                        for (int q = 0; q < NN; q++)
-                            base[(size_t)(q / N) * W + N * x + q % N] = 0xFF000000u | bgrx(O[k * NN + q]);
+                        uint32_t color = 0xFF000000u | (rs / NN << 16) | (gs / NN << 8) | (bs / NN);
+                        if (D == 1) base[x] = color;
+                        else {
+                            /* Smooth vehicles stay at one sample per game
+                             * pixel even when the artwork layer uses 2x. */
+                            base[2*x] = base[2*x+1] = color;
+                            base[(size_t)W+2*x] = base[(size_t)W+2*x+1] = color;
+                        }
+                    } else if (D == 1) {
+                        base[x] = 0xFF000000u | bgrx(O[k * NN + (N / 2) * (N + 1)]);
+                    } else {
+                        for (int sy = 0; sy < D; ++sy)
+                            for (int sx = 0; sx < D; ++sx) {
+                                int sample = ((2 * sy + 1) * N / (2 * D)) * N + (2 * sx + 1) * N / (2 * D);
+                                base[(size_t)sy * W + D * x + sx] = 0xFF000000u | bgrx(O[k * NN + sample]);
+                            }
+                    }
                 }
             }
             at += (sizeof(rec_t) + (size_t)rw * rh * (3 + 2 * NN) + 7) & ~(size_t)7;

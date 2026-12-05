@@ -619,6 +619,45 @@ static int ui_compose(const uint32_t* f, int w, int h, const uint32_t** out) {
     return ow;
 }
 
+/* Transform the transparent HD layer the same way as the legacy picture.
+ * Keep the original layer intact for the next partial update. */
+static const uint32_t* overlay_with_ui(const uint32_t* in, int original, int width, int height, int n) {
+    static uint32_t *buffer;
+    static size_t capacity;
+    const int stride = width * n, source_stride = original * n, rows = height * n;
+    const size_t count = (size_t)stride * rows;
+    if (count > capacity) {
+        uint32_t *larger = (uint32_t*)realloc(buffer, count * sizeof *buffer);
+        if (!larger) return NULL;
+        buffer = larger;
+        capacity = count;
+    }
+    const int ui = (int)g_ui_drawn;
+    for (int y = 0; y < rows; ++y) {
+        uint32_t *out = buffer + (size_t)y * stride;
+        const uint32_t *row = in + (size_t)y * source_stride;
+        if (g_cut_w) {
+            const size_t left = (size_t)g_cut_at * n;
+            memcpy(out, row, left * sizeof *out);
+            memcpy(out + left, row + (original - SIDEBAR_W) * n, (stride - left) * sizeof *out);
+        } else if (ui > 1) {
+            const int base = (original - SIDEBAR_W) * n;
+            const int bar = (height - UI_BAR_H * ui) * n;
+            if (y < bar) memcpy(out, row, (size_t)base * sizeof *out);
+            else {
+                const int src_y = (height - UI_BAR_H) * n + (y - bar) / ui;
+                const uint32_t *bar_row = in + (size_t)src_y * source_stride;
+                for (int x = 0; x < base; ++x) out[x] = bar_row[x / ui];
+            }
+            const uint32_t *side = in + (size_t)(y / ui) * source_stride + base;
+            for (int x = base; x < stride; ++x) out[x] = side[(x - base) / ui];
+        } else {
+            return NULL;
+        }
+    }
+    return buffer;
+}
+
 static POINT ui_to_game(POINT p) {
     int s = (int)g_ui_drawn, base = (int)g_gw - SIDEBAR_W * s, bar = (int)g_gh - UI_BAR_H * s;
     if (s > 1 && p.x >= base) p.x = base + (p.x - base) / s, p.y /= s;
@@ -780,6 +819,10 @@ static void set_fullscreen(HWND hw, int on) {
  * Kept in ra2.ini beside ra2.exe: [present] scale, bars, fullscreen and the
  * window's rect. The game's own settings stay in its RA2MD.INI. */
 static char g_ini[MAX_PATH];
+static volatile LONG zoom_percent = 150;
+static void set_zoom(int percent) {
+    if (percent >= 100 && percent <= 200) InterlockedExchange(&zoom_percent, percent);
+}
 
 static void settings_path(void) {
     char* slash;
@@ -800,6 +843,9 @@ static const char* hdvox_key(void) {
 
 static void settings_save(HWND hw) {
     char v[64];
+    char zoom[8];
+    snprintf(zoom, sizeof zoom, "%ld", zoom_percent);
+    WritePrivateProfileStringA("present", "battlezoom", zoom, g_ini);
     WritePrivateProfileStringA("present", "scale", k_mode_names[g_mode], g_ini);
     WritePrivateProfileStringA("present", "bars", g_bars ? "blur" : "black", g_ini);
     WritePrivateProfileStringA("present", "fullscreen", g_fullscreen ? "1" : "0", g_ini);
@@ -830,42 +876,143 @@ static void settings_save(HWND hw) {
 #define OPT_H ((volatile int32_t*)(uintptr_t)RA2_OPT_H_VA)
 static int opt_ok(void) { return res_plausible(*OPT_W, *OPT_H); }
 
-/* Red Alert 2 sets its display mode once, before the main menu: unlike Yuri's
- * Revenge it starts a battle in the options' size only with [Video]
- * AllowModeToggle=yes (0x0065BF90), and with that on it faults, the original
- * code too. So a size picked here waited for a restart and the next battle
- * opened at the old one (4:3 with bars on a 21:9 screen). The menu offers the
- * restart instead. */
+static int separate_shell_mode(void) {
 #ifdef RA2_TARGET_GAME
-#define RES_WHEN "restarts the game"
+    return *(volatile uint8_t*)(uintptr_t)0xA40D0Bu != 0; /* [Video] AllowModeToggle */
 #else
-#define RES_WHEN "next battle"
+    return 1;
 #endif
+}
+#ifdef RA2_TARGET_GAME
+/* Queue both dimensions together; the simulation consumes them at its next
+ * frame or when returning from the pause dialog. */
+static volatile LONG pending_battle_resolution;
+#endif
+
+uint32_t ra2_zoom_size(uint32_t w, uint32_t h) {
+#ifdef RA2_TARGET_GAME
+    uint32_t size = InterlockedExchange(&pending_battle_resolution, 0);
+    if (size) {
+        w = size >> 16;
+        h = size & 0xFFFF;
+        *OPT_W = w;
+        *OPT_H = h;
+    }
+#endif
+    return battlefield_size(w, h, zoom_percent);
+}
+
+static void request_game_resolution(int w, int h) {
+#ifdef RA2_TARGET_GAME
+    if (separate_shell_mode()) {
+        InterlockedExchange(&pending_battle_resolution, (LONG)((uint32_t)w << 16 | (unsigned)h));
+        return;
+    }
+#endif
+    *OPT_W = w;
+    *OPT_H = h;
+}
+
 static int g_res_changed;                 /* set_game_resolution ran in this menu */
 
+static int g_auto_resolution;
+static void store_resolution(const char *path, int w, int h, int automatic) {
+    char v[32];
+    snprintf(v, sizeof v, "%d", w); WritePrivateProfileStringA("Video", "ScreenWidth", v, path);
+    snprintf(v, sizeof v, "%d", h); WritePrivateProfileStringA("Video", "ScreenHeight", v, path);
+    snprintf(v, sizeof v, "%dx%d", w, h);
+    WritePrivateProfileStringA("Video", "RecompAutoSize", automatic ? v : "manual", path);
+    g_auto_resolution = automatic;
+}
+
 static void set_game_resolution(int w, int h) {
-    char path[MAX_PATH], v[16];
-    GetFullPathNameA(RA2_INI_NAME, MAX_PATH, path, NULL);       /* the game runs in its folder */
-    _snprintf(v, sizeof v - 1, "%d", w), v[sizeof v - 1] = 0;
-    WritePrivateProfileStringA("Video", "ScreenWidth", v, path);
-    _snprintf(v, sizeof v - 1, "%d", h), v[sizeof v - 1] = 0;
-    WritePrivateProfileStringA("Video", "ScreenHeight", v, path);
-    if (opt_ok()) *OPT_W = w, *OPT_H = h;
+    char path[MAX_PATH];
+    GetFullPathNameA(RA2_INI_NAME, MAX_PATH, path, NULL);
+    store_resolution(path, w, h, 0);
+    if (opt_ok()) request_game_resolution(w, h);
     g_res_changed = 1;
-    fprintf(stderr, "[present] game resolution %dx%d (" RES_WHEN ")\n", w, h);
+    fprintf(stderr, "[present] game resolution %dx%d\n", w, h);
+}
+
+/* Read the physical mode of the monitor used by the presenter's window. */
+static void auto_resolution(HWND window) {
+    char path[MAX_PATH], last[32];
+    GetFullPathNameA(RA2_INI_NAME, MAX_PATH, path, NULL);
+    int w = GetPrivateProfileIntA("Video", "ScreenWidth", 0, path);
+    int h = GetPrivateProfileIntA("Video", "ScreenHeight", 0, path);
+    GetPrivateProfileStringA("Video", "RecompAutoSize", "", last, sizeof last, path);
+    g_auto_resolution = window || use_auto_resolution(last, w, h);
+    if (!g_auto_resolution) return;
+    HMONITOR mon = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
+    if (!window) {
+        char pos[64]; int x, y, ww, wh;
+        GetPrivateProfileStringA("present", "window", "", pos, sizeof pos, g_ini);
+        if (sscanf(pos, "%d,%d,%d,%d", &x, &y, &ww, &wh) == 4 && ww > 200 && wh > 150) {
+            RECT rect = { x, y, x + ww, y + wh };
+            mon = MonitorFromRect(&rect, MONITOR_DEFAULTTOPRIMARY);
+        }
+    }
+    MONITORINFOEXA info = {0}; info.cbSize = sizeof info;
+    DEVMODEA dm = {0}; dm.dmSize = sizeof dm;
+    if (!GetMonitorInfoA(mon, (MONITORINFO *)&info) || !EnumDisplaySettingsA(info.szDevice, ENUM_CURRENT_SETTINGS, &dm)) return;
+    SYSTEM_INFO cpu; GetSystemInfo(&cpu);
+    MEMORYSTATUSEX mem = {0}; mem.dwLength = sizeof mem;
+    int modest = cpu.dwNumberOfProcessors <= 2 || (GlobalMemoryStatusEx(&mem) && mem.ullTotalPhys <= 4096ULL*1024*1024);
+    int rw, rh;
+    if (!recommended_resolution(dm.dmPelsWidth, dm.dmPelsHeight, modest, &rw, &rh)) return;
+    rw = ui_game_w(rw, rh);
+    char size[32]; snprintf(size, sizeof size, "%dx%d", rw, rh);
+    if (w != rw || h != rh || strcmp(last, size)) store_resolution(path, rw, rh, 1);
+    if (window && opt_ok()) { request_game_resolution(rw, rh); g_res_changed = w != rw || h != rh; }
+    fprintf(stderr, "[display] monitor %lux%lu: automatic battlefield %dx%d\n", dm.dmPelsWidth, dm.dmPelsHeight, rw, rh);
 }
 
 void present_set_game_resolution(int w, int h) { set_game_resolution(w, h); }
 
-enum { ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_HDVOX = 500,
+enum { ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 498, ID_HDVOX = 500,
        ID_MOD = 600, ID_CONTROLS = 700, ID_CURSOR_LOCK = 710, ID_UI = 800,
        ID_BARS_MODE = 900, ID_BUILDINFO = 910 };
 #define MAX_MENU_MODS 64
+
+enum { SET_DISPLAY_FILTER, SET_DISPLAY_ZOOM, SET_DISPLAY_VOXELS, SET_DISPLAY_RESOLUTION };
+
+int ra2_display_filter(void) { return g_mode; }
+int ra2_display_zoom(void) { return (zoom_percent - 100) / 25; }
+void ra2_set_display_filter(int index) {
+    if (g_present_hwnd) SendMessageA(g_present_hwnd,WM_APP+0x40,SET_DISPLAY_FILTER,index);
+}
+void ra2_set_display_zoom(int index) {
+    if (g_present_hwnd) SendMessageA(g_present_hwnd,WM_APP+0x40,SET_DISPLAY_ZOOM,index);
+}
+
+int ra2_display_live(void) { return separate_shell_mode(); }
+int ra2_display_voxels(void) { return ra2_vox_mode(); }
+int ra2_display_resolution(void) {
+    int w = *OPT_W, h = *OPT_H;
+#ifdef RA2_TARGET_GAME
+    uint32_t pending = InterlockedCompareExchange(&pending_battle_resolution, 0, 0);
+    if (pending) { w = pending >> 16; h = pending & 0xFFFF; }
+#endif
+    return display_resolution_index(w, h, g_auto_resolution);
+}
+void ra2_set_display_voxels(int index) {
+    if (g_present_hwnd) SendMessageA(g_present_hwnd,WM_APP+0x40,SET_DISPLAY_VOXELS,index);
+}
+void ra2_set_display_resolution(int index) {
+    if (g_present_hwnd) SendMessageA(g_present_hwnd,WM_APP+0x40,SET_DISPLAY_RESOLUTION,index);
+}
 
 static void settings_menu(HWND hw) {             /* at the mouse */
     POINT at;
     HMENU m = CreatePopupMenu(), sc = CreatePopupMenu(), bars = CreatePopupMenu(), res = CreatePopupMenu();
     HMENU mods = CreatePopupMenu();
+#ifdef RA2_TARGET_GAME
+    HMENU zoom = CreatePopupMenu();
+    const char *levels[] = {"100% (wide view)", "125%", "150% (default)", "175%", "200% (close)"};
+    for (int i = 0; i < 5; i++)
+        AppendMenuA(zoom, MF_STRING | (zoom_percent == 100 + 25 * i ? MF_CHECKED : 0), 950 + i, levels[i]);
+    AppendMenuA(m, MF_POPUP, (UINT_PTR)zoom, "Battlefield zoom");
+#endif
     HMENU controls = CreatePopupMenu();
     HMENU hd = CreatePopupMenu();
     HMENU ui = CreatePopupMenu();
@@ -878,9 +1025,10 @@ static void settings_menu(HWND hw) {             /* at the mouse */
         AppendMenuA(sc, MF_STRING | (i == g_mode ? MF_CHECKED : 0), ID_SCALE + i, scale_label[i]);
     AppendMenuA(bars, MF_STRING | (g_bars ? MF_CHECKED : 0), ID_BARS + 1, "Blurred");
     AppendMenuA(bars, MF_STRING | (!g_bars ? MF_CHECKED : 0), ID_BARS + 0, "Black");
+    AppendMenuA(res, MF_STRING | (g_auto_resolution ? MF_CHECKED : 0), ID_AUTO, "Automatic (recommended)");
     for (int i = 0; i < NRES; i++) {
         _snprintf(lbl, sizeof lbl - 1, "%d x %d", k_res[i][0], k_res[i][1]), lbl[sizeof lbl - 1] = 0;
-        AppendMenuA(res, MF_STRING | (opt_ok() && *OPT_W == ui_game_w(k_res[i][0], k_res[i][1]) &&
+        AppendMenuA(res, MF_STRING | (!g_auto_resolution && opt_ok() && *OPT_W == ui_game_w(k_res[i][0], k_res[i][1]) &&
                                       *OPT_H == k_res[i][1] ? MF_CHECKED : 0),
                     ID_RES + i, lbl);
     }
@@ -892,11 +1040,11 @@ static void settings_menu(HWND hw) {             /* at the mouse */
     _snprintf(lbl, sizeof lbl - 1, "Fullscreen\t%s", key), lbl[sizeof lbl - 1] = 0;
     AppendMenuA(m, MF_STRING | (g_fullscreen ? MF_CHECKED : 0), ID_FULL, lbl);
     {
-        int hdsc = ra2_vox_scale();
-        AppendMenuA(hd, MF_STRING | (!ra2_vox_hd_show ? MF_CHECKED : 0), ID_HDVOX, "Off");
-        AppendMenuA(hd, MF_STRING | (ra2_vox_hd_show && !ra2_vox_aa && hdsc == 2 ? MF_CHECKED : 0), ID_HDVOX + 1, "On, 2x");
-        AppendMenuA(hd, MF_STRING | (ra2_vox_hd_show && !ra2_vox_aa && hdsc == 3 ? MF_CHECKED : 0), ID_HDVOX + 2, "On, 3x (sharper, slower)");
-        AppendMenuA(hd, MF_STRING | (ra2_vox_hd_show && ra2_vox_aa ? MF_CHECKED : 0), ID_HDVOX + 3, "On, 1x smooth (antialiased)");
+        int mode = ra2_vox_mode();
+        AppendMenuA(hd, MF_STRING | (mode == 0 ? MF_CHECKED : 0), ID_HDVOX, "Off");
+        AppendMenuA(hd, MF_STRING | (mode == 1 ? MF_CHECKED : 0), ID_HDVOX + 1, "On, 2x");
+        AppendMenuA(hd, MF_STRING | (mode == 2 ? MF_CHECKED : 0), ID_HDVOX + 2, "On, 3x (sharper, slower)");
+        AppendMenuA(hd, MF_STRING | (mode == 3 ? MF_CHECKED : 0), ID_HDVOX + 3, "On, 1x smooth (antialiased)");
         AppendMenuA(m, MF_POPUP, (UINT_PTR)hd, "HD vehicles (voxels)");
     }
     AppendMenuA(controls, MF_STRING | (InterlockedCompareExchange(&g_modern_controls, 0, 0) ? 0 : MF_CHECKED),
@@ -920,7 +1068,12 @@ static void settings_menu(HWND hw) {             /* at the mouse */
         AppendMenuA(m, MF_POPUP, (UINT_PTR)info, "Battle info");
     }
     AppendMenuA(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuA(m, MF_POPUP, (UINT_PTR)res, "Game resolution (" RES_WHEN ")");
+#ifdef RA2_TARGET_GAME
+    const char *res_title = separate_shell_mode() ? "Game resolution" : "Game resolution (restart to apply)";
+#else
+    const char *res_title = "Game resolution (next battle)";
+#endif
+    AppendMenuA(m, MF_POPUP, (UINT_PTR)res, res_title);
     /* the mods in mods\<game>: choosing one restarts the game with it (mods.c) */
     AppendMenuA(mods, MF_STRING | (!mods_active()[0] ? MF_CHECKED : 0), ID_MOD, "None (the game as it shipped)");
     for (int i = 0; i < nmods; i++)
@@ -935,14 +1088,11 @@ static void settings_menu(HWND hw) {             /* at the mouse */
     if (g_selftest) fprintf(stderr, "[input] settings menu (self-test: not shown)\n");
     g_in_settings = 0;
     DestroyMenu(m);                                          /* and its submenus */
-    if (cmd >= ID_SCALE && cmd < ID_SCALE + NMODES) g_mode = cmd - ID_SCALE;
+    if (cmd >= 950 && cmd < 955) set_zoom(100 + (cmd - 950) * 25);
+    else if (cmd >= ID_SCALE && cmd < ID_SCALE + NMODES) g_mode = cmd - ID_SCALE;
     else if (cmd == ID_BARS || cmd == ID_BARS + 1) g_bars = cmd - ID_BARS;
     else if (cmd == ID_FULL) set_fullscreen(hw, !g_fullscreen);
-    else if (cmd >= ID_HDVOX && cmd <= ID_HDVOX + 3) {            /* Off / 2x / 3x / 1x smooth, next frame */
-        if (cmd == ID_HDVOX) ra2_vox_hd_show = 0;
-        else if (cmd == ID_HDVOX + 3) { ra2_vox_set_scale(2); ra2_vox_aa = 1; ra2_vox_hd_show = 1; }
-        else { ra2_vox_set_scale(cmd == ID_HDVOX + 2 ? 3 : 2); ra2_vox_aa = 0; ra2_vox_hd_show = 1; }
-    }
+    else if (cmd >= ID_HDVOX && cmd <= ID_HDVOX + 3) ra2_vox_set_mode(cmd - ID_HDVOX);
     else if (cmd == ID_CONTROLS || cmd == ID_CONTROLS + 1)
         InterlockedExchange(&g_modern_controls, cmd - ID_CONTROLS);
     else if (cmd == ID_CURSOR_LOCK) g_cursor_lock = !cursor_lock_on();
@@ -955,6 +1105,7 @@ static void settings_menu(HWND hw) {             /* at the mouse */
         InterlockedExchange(&g_ui_scale, cmd - ID_UI);
         if (shown) set_game_resolution(ui_game_w(shown, *OPT_H), *OPT_H);
     }
+    else if (cmd == ID_AUTO) auto_resolution(hw);
     else if (cmd >= ID_RES && cmd < ID_RES + NRES)       /* the size on screen, with the UI scale's sidebar */
         set_game_resolution(ui_game_w(k_res[cmd - ID_RES][0], k_res[cmd - ID_RES][1]), k_res[cmd - ID_RES][1]);
     else if (cmd >= ID_MOD && cmd <= ID_MOD + nmods) {
@@ -969,7 +1120,7 @@ static void settings_menu(HWND hw) {             /* at the mouse */
     }
     if (cmd) settings_save(hw);
 #ifdef RA2_TARGET_GAME
-    if (g_res_changed && MessageBoxA(hw, "Red Alert 2 changes resolution on a restart. Restart now? A game in progress is lost.",
+    if (g_res_changed && !separate_shell_mode() && MessageBoxA(hw, "Red Alert 2 changes resolution on a restart. Restart now? A game in progress is lost.",
                                      RA2_TITLE " (recomp)", MB_YESNO | MB_ICONQUESTION) == IDYES)
         mods_restart_with(mods_active());       /* the same mod, the same arguments */
 #endif
@@ -1020,6 +1171,21 @@ static int presenter_key_bound(int vk) {
 
 static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
+    case WM_APP+0x40:
+        switch (w) {
+        case SET_DISPLAY_FILTER:
+            if (l >= 0 && l < NMODES) g_mode = (int)l;
+            break;
+        case SET_DISPLAY_ZOOM: set_zoom(100 + (int)l * 25); break;
+        case SET_DISPLAY_VOXELS: ra2_vox_set_mode((int)l); break;
+        case SET_DISPLAY_RESOLUTION:
+            if (l == 1) auto_resolution(hw);
+            else if (l >= 2 && l < NRES + 2)
+                set_game_resolution(k_res[l - 2][0], k_res[l - 2][1]);
+            break;
+        }
+        settings_save(hw);
+        return 0;
     case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
     case WM_MBUTTONDOWN: case WM_MBUTTONUP:
@@ -1066,6 +1232,20 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
                       w, GET_X_LPARAM(l), GET_Y_LPARAM(l));
         return 0;
     case WM_MOUSEWHEEL:
+#ifdef RA2_TARGET_GAME
+        if ((LOWORD(w) & MK_CONTROL) && !host_menu_cursor()) {
+            int steps = GET_WHEEL_DELTA_WPARAM(w);
+            static int remainder;
+            remainder += steps;
+            while (abs(remainder) >= WHEEL_DELTA) {
+                int dir = remainder > 0 ? 1 : -1;
+                set_zoom(zoom_percent + 25 * dir);
+                remainder -= dir * WHEEL_DELTA;
+            }
+            settings_save(hw);
+            return 0;
+        }
+#endif
         forward_key(m, w, l);
         return 0;
     case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK: {
@@ -1101,6 +1281,14 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
         forward_key(m, w, l);
         return 0;
     case WM_KEYDOWN:
+#ifdef RA2_TARGET_GAME
+        if ((GetKeyState(VK_CONTROL) & 0x8000) &&
+            (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS)) {
+            if (!(l & 0x40000000)) set_zoom(zoom_percent + (w == VK_ADD || w == VK_OEM_PLUS ? 25 : -25));
+            settings_save(hw);
+            return 0;
+        }
+#endif
         if (ra2_modern_key((int)w, (l & 0x40000000) != 0)) return 0;
         if (presenter_key(hw, (int)w)) return 0;
         forward_key(m, w, l);
@@ -1190,12 +1378,25 @@ static DWORD WINAPI present_thread(LPVOID arg) {
     RECT wa, r = { 0, 0, 0, 0 };
     char saved[64] = "";
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
-    r.bottom = (wa.bottom - wa.top) * 85 / 100;
-    r.right = r.bottom * 4 / 3;
+    GetPrivateProfileStringA("present", "window", "", saved, sizeof saved, g_ini);
+    if (!strcmp(saved, "center720")) {
+        // Fit a 16:9 capture client inside the work area, including its frame.
+        RECT border = {0};
+        AdjustWindowRect(&border, WS_OVERLAPPEDWINDOW, FALSE);
+        int width = wa.right - wa.left - (border.right - border.left);
+        int height = wa.bottom - wa.top - (border.bottom - border.top);
+        int unit = width / 16 < height / 9 ? width / 16 : height / 9;
+        if (unit > 80) unit = 80;
+        if (unit < 1) unit = 1;
+        r.right = unit * 16;
+        r.bottom = unit * 9;
+    } else {
+        r.bottom = (wa.bottom - wa.top) * 85 / 100;
+        r.right = r.bottom * 4 / 3;
+    }
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     int wx = wa.left + ((wa.right - wa.left) - ww) / 2, wy = wa.top + ((wa.bottom - wa.top) - wh) / 2;
-    GetPrivateProfileStringA("present", "window", "", saved, sizeof saved, g_ini);
     {
         int sx, sy, sw, sh;
         if (sscanf(saved, "%d,%d,%d,%d", &sx, &sy, &sw, &sh) == 4 && sw > 200 && sh > 150) {
@@ -1265,12 +1466,13 @@ static DWORD WINAPI present_thread(LPVOID arg) {
             InterlockedExchange(&g_gw, gw);
             InterlockedExchange(&g_gh, gh);
             QueryPerformanceCounter(&t1);
-            /* a menu band was cut: no units behind it; a UI-scaled picture
-             * no longer lines up with the overlay: its units at 1x */
-            if (gw != full)
-                draw(pic, gw, gh, NULL, 0, 0, 0, 0, 0, 0);
-            else
-                draw(frame, gw, gh, ovbuf, hd * gw, hd * gh, dx, dy, dw, dh);
+            if (gw != full) {
+                const uint32_t *mapped = overlay_with_ui(ovbuf, full, gw, gh, hd);
+                if (mapped) draw(pic, gw, gh, mapped, hd * gw, hd * gh, 0, 0, hd * gw, hd * gh);
+                else draw(pic, gw, gh, NULL, 0, 0, 0, 0, 0, 0);
+            } else {
+                draw(pic, gw, gh, ovbuf, hd * gw, hd * gh, dx, dy, dw, dh);
+            }
             QueryPerformanceCounter(&t2);
             frame_stats(t0, t1, t2);
         } else if (host_frame(frame, 4096, 2160, &gw, &gh)) {
@@ -1358,6 +1560,8 @@ void present_start(int mode, int fullscreen) {
     char v[16];
     settings_path();
     /* ra2.ini first; a choice on the command line (mode or fullscreen >= 0) wins. */
+    int zoom = GetPrivateProfileIntA("present", "battlezoom", 150, g_ini);
+    if (zoom >= 100 && zoom <= 200 && zoom % 25 == 0) zoom_percent = zoom;
     GetPrivateProfileStringA("present", "scale", "sharp", v, sizeof v, g_ini);
     g_mode = present_mode_from_name(v) >= 0 ? present_mode_from_name(v) : 0;
     GetPrivateProfileStringA("present", "bars", "blur", v, sizeof v, g_ini);
@@ -1372,7 +1576,7 @@ void present_start(int mode, int fullscreen) {
         ra2_healthbars = battleinfo_bars_from_name(v) >= 0 ? battleinfo_bars_from_name(v) : 0;
         ra2_buildinfo = GetPrivateProfileIntA("present", "buildinfo", 0, g_ini) != 0;
     }
-    if (fullscreen < 0) fullscreen = GetPrivateProfileIntA("present", "fullscreen", 0, g_ini);
+    if (fullscreen < 0) fullscreen = GetPrivateProfileIntA("present", "fullscreen", 1, g_ini);
     if (!ra2_vox_hd_on) {                   /* --hd-voxels forces it; the ini holds 0 off, 2/3 scale */
         int hv = GetPrivateProfileIntA("present", hdvox_key(), host_under_wine() ? 0 : 2, g_ini);
         if (hv == 1) hv = 2;                /* legacy on = 2x */
@@ -1385,6 +1589,7 @@ void present_start(int mode, int fullscreen) {
         int us = GetPrivateProfileIntA("present", "uiscale", 1, g_ini);
         InterlockedExchange(&g_ui_scale, us == 2 || us == 3 ? us : 1);
     }
+    auto_resolution(NULL);
     if (mode >= 0) g_mode = mode;
     input_live(1);
     CloseHandle(CreateThread(NULL, 0, present_thread, (LPVOID)(intptr_t)fullscreen, 0, NULL));

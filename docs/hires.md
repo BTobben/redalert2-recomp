@@ -14,19 +14,30 @@ mission, opens at the INI's size. On the virtual display any size is accepted
 picture at its own aspect: a 16:9 game fills a 16:9 window or screen, the 4:3
 menus are letterboxed in it.
 
-The menus a battle opens (the pause menu, and its load, save and controls
-screens) stay at the game's size, laid out for its height: the art at the
-left, as wide as makes 4:3 with the 168-pixel sidebar, and the sidebar at the
-right edge, with black between them on a wider screen. While one is open the
-presenter leaves that band out, so the menu is 4:3 and letterboxed like the
-main menu, and a click right of the cut is moved back across it.
+Red Alert 2 uses its original 800×600 artwork in both the front end and the
+in-battle pause dialogs. The game rebuilds the faction panel and command bar
+when the battlefield size changes. In **Options**, choose **Filter**, **Zoom**
+or **HD vehicles** under Display Options. During a mission or skirmish,
+**Esc → Game Controls** also offers **Resolution**. The battlefield uses the
+chosen resolution when the game resumes. F10 can change it during play, at the
+next simulation frame. Loading a save applies the current battlefield size
+when simulation resumes, including the selected zoom.
 
-Red Alert 2 starts in the INI's mode, so its main menus are at the game's
-size too: an 800-wide dialog centred, with black at the left edge. The band
-is cut only from a menu whose art starts at the left edge, as a battle's
-menus do in both games. Cut there, a centred menu moved off centre, and where
-it reached past the cut (`height * 4 / 3 - 168`: 1272 at 1920x1080, 792 at
-1280x720) it was sliced.
+Battlefield zoom defaults to 150%. Select 100% for the widest view at the
+chosen resolution. Ctrl+mouse wheel or Ctrl+plus/minus changes it during a
+battle. The game draws into a smaller logical viewport as zoom increases,
+including its sidebar and command bar. It keeps the chosen aspect ratio and
+a minimum battlefield size of 640×480. Very small display modes can reach
+that limit before 200%. An explicit `[Video] AllowModeToggle=no` keeps the
+legacy single-resolution behavior.
+
+At **Fastest**, campaign and skirmish use a minimum real-time interval of
+13 ms between simulation ticks. The old uncapped setting could speed up when
+zoom reduced drawing work. The other speed settings use the game's timers.
+
+Yuri's Revenge keeps its pause dialogs at battlefield resolution. The Windows
+presenter removes the black band between the art and sidebar on wide screens
+and maps clicks back into the corresponding game coordinates.
 
 ## What works
 

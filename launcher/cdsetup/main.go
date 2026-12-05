@@ -1,0 +1,659 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+//go:embed ui/*
+var content embed.FS
+
+var (
+	stepPattern  = regexp.MustCompile(`^\[(\d+)/(\d+)\] (.+)`)
+	ansiPattern  = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+	errCancelled = errors.New("picker cancelled")
+)
+
+type setupState struct {
+	Candidates       []string `json:"candidates,omitempty"`
+	Preferred        string   `json:"preferred,omitempty"`
+	Root             string   `json:"root"`
+	Update           bool     `json:"update"`
+	Target           string   `json:"target,omitempty"`
+	Backup           string   `json:"backup,omitempty"`
+	Status           string   `json:"status"`
+	Step             int      `json:"step"`
+	Total            int      `json:"total"`
+	Caption          string   `json:"caption"`
+	StartedAt        int64    `json:"startedAt"`
+	Log              []string `json:"log"`
+	Error            string   `json:"error"`
+	Ready            bool     `json:"ready"`
+	SourcesAvailable bool     `json:"sourcesAvailable"`
+	HDReused         bool     `json:"hdReused,omitempty"`
+	HDOnly           bool     `json:"hdOnly,omitempty"`
+	HDOutput         string   `json:"hdOutput,omitempty"`
+	HDError          string   `json:"hdError,omitempty"`
+	HDFallback       bool     `json:"hdFallback,omitempty"`
+}
+
+type installer struct {
+	root     string
+	scratch  string
+	snapshot string
+	stop     chan struct{}
+	mu       sync.Mutex
+	state    setupState
+	picking  bool
+	closing  bool
+}
+
+func main() {
+	noBrowser := flag.Bool("no-browser", false, "show the local URL and keep the installer in this terminal")
+	probeHDGPU := flag.Bool("probe-hd-gpu", false, "check for a discrete Vulkan GPU")
+	prepareHD := flag.String("prepare-hd", "", "prepare HD artwork for this Recomp directory and exit")
+	hdMethod := flag.String("hd-method", "auto", "artwork method for -prepare-hd: auto, cpu, vulkan or off")
+	flag.Parse()
+	if *prepareHD != "" {
+		if err := prepareHDFromCLI(*prepareHD, *hdMethod); err != nil {
+			log.Print(err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *probeHDGPU {
+		if !discreteVulkanGPU() {
+			os.Exit(1)
+		}
+		return
+	}
+	if err := run(*noBrowser); err != nil {
+		log.Print(err)
+		if !*noBrowser {
+			showStartupError(err.Error())
+		}
+		os.Exit(1)
+	}
+}
+
+func run(noBrowser bool) error {
+	root, err := findRoot()
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	var lastSeen atomic.Int64
+	lastSeen.Store(time.Now().Unix())
+	var token [24]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return err
+	}
+	prefix := "/" + hex.EncodeToString(token[:]) + "/"
+	origin := "http://" + listener.Addr().String()
+	scratch, err := os.MkdirTemp("", "ra2-cd-setup-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	a := &installer{root: root, scratch: scratch, stop: make(chan struct{})}
+	a.state = setupState{
+		Candidates: installCandidates(root), Preferred: preferredInstall(), Root: root, Status: "idle", Log: []string{},
+		Ready: a.canPlay(), SourcesAvailable: a.sourcesAvailable(),
+	}
+	assets, err := fs.Sub(content, "ui")
+	if err != nil {
+		return err
+	}
+	server := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != listener.Addr().String() || !strings.HasPrefix(r.URL.Path, prefix) {
+				http.NotFound(w, r)
+				return
+			}
+			lastSeen.Store(time.Now().Unix())
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+			path := strings.TrimPrefix(r.URL.Path, prefix)
+			if strings.HasPrefix(path, "api/") {
+				if path != "api/state" && (r.Method != http.MethodPost || r.Header.Get("Origin") != origin) {
+					reply(w, http.StatusForbidden, map[string]string{"error": "Deze actie is alleen beschikbaar in het installatievenster."})
+					return
+				}
+				a.api(w, r, path)
+				return
+			}
+			switch path {
+			case "", "style.css", "app.js", "steel.webp", "favicon.ico":
+				http.StripPrefix(strings.TrimSuffix(prefix, "/"), http.FileServer(http.FS(assets))).ServeHTTP(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+		}),
+	}
+	url := origin + prefix
+	fmt.Println(url)
+	if !noBrowser {
+		if err := openBrowser(url); err != nil {
+			return err
+		}
+		go a.stopWhenIdle(&lastSeen)
+	}
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		<-a.stop
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+	}()
+	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	<-shutdownDone
+	return nil
+}
+
+func (a *installer) stopWhenIdle(lastSeen *atomic.Int64) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.stop:
+			return
+		case now := <-ticker.C:
+			if now.Unix()-lastSeen.Load() < 180 {
+				continue
+			}
+			a.mu.Lock()
+			if !a.closing && !a.picking && a.state.Status != "running" {
+				a.closing = true
+				close(a.stop)
+			}
+			a.mu.Unlock()
+		}
+	}
+}
+
+func findRoot() (string, error) {
+	exe, err := os.Executable()
+	if err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		dir := filepath.Dir(exe)
+		if regularFile(filepath.Join(dir, "run_lift.py")) {
+			return dir, nil
+		}
+	}
+	dir, err := os.Getwd()
+	if err == nil && regularFile(filepath.Join(dir, "run_lift.py")) {
+		return dir, nil
+	}
+	return "", errors.New("Zet het installatieprogramma naast Setup.cmd en setup.sh in de uitgepakte Recomp-map.")
+}
+
+func regularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func (a *installer) sourcesAvailable() bool {
+	return regularFile(filepath.Join(a.root, "game", ".recomp-cd.json")) &&
+		regularFile(filepath.Join(a.root, "game", "game.exe"))
+}
+
+func (a *installer) canPlay() bool {
+	return a.sourcesAvailable() && regularFile(filepath.Join(a.root, gameExecutable))
+}
+
+func reply(w http.ResponseWriter, code int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func reject(w http.ResponseWriter, code int, message string) {
+	reply(w, code, map[string]string{"error": message})
+}
+
+func (a *installer) api(w http.ResponseWriter, r *http.Request, path string) {
+	switch path {
+	case "api/state":
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		reply(w, http.StatusOK, a.state)
+	case "api/pick":
+		kind := r.URL.Query().Get("kind")
+		if kind != "folder" && kind != "image" && kind != "patch" && kind != "installation" && kind != "hd-source" {
+			reject(w, http.StatusBadRequest, "Kies een station, map of image.")
+			return
+		}
+		a.mu.Lock()
+		if a.closing || a.picking || a.state.Status == "running" {
+			a.mu.Unlock()
+			reject(w, http.StatusConflict, "Wacht tot de huidige actie is afgerond.")
+			return
+		}
+		a.picking = true
+		a.mu.Unlock()
+		selection, err := pickMedia(r.Context(), kind, r.URL.Query().Get("lang") == "en")
+		a.mu.Lock()
+		a.picking = false
+		a.mu.Unlock()
+		if errors.Is(err, errCancelled) {
+			w.WriteHeader(http.StatusNoContent)
+		} else if err != nil {
+			reject(w, http.StatusInternalServerError, err.Error())
+		} else {
+			reply(w, http.StatusOK, map[string]string{"path": selection})
+		}
+	case "api/placement":
+		a.place(w, r)
+	case "api/location", "api/update", "api/display":
+		a.updateAPI(w, r, path)
+	case "api/hd-assets":
+		a.startHDAssets(w, r)
+	case "api/capture":
+		a.capture(w, r)
+	case "api/build":
+		a.startBuild(w, r)
+	case "api/play":
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.closing || a.state.Status == "running" || !a.state.Ready || !a.canPlay() {
+			reject(w, http.StatusConflict, "Rond eerst de installatie af.")
+			return
+		}
+		cmd := exec.Command(filepath.Join(a.root, gameExecutable), "--run")
+		cmd.Dir = a.root
+		if err := cmd.Start(); err != nil {
+			reject(w, http.StatusInternalServerError, "Red Alert 2 kon niet starten: "+err.Error())
+			return
+		}
+		go func() { _ = cmd.Wait() }()
+		w.WriteHeader(http.StatusNoContent)
+	case "api/close":
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.state.Status == "running" || a.picking {
+			reject(w, http.StatusConflict, "Wacht tot de huidige actie is afgerond.")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		if !a.closing {
+			a.closing = true
+			close(a.stop)
+		}
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func validateMedia(path string) (string, error) {
+	path = normalizeDrive(path)
+	if path == "" || !filepath.IsAbs(path) {
+		return "", errors.New("kies een volledig pad naar een station, map of image")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", errors.New("de gekozen locatie is niet leesbaar")
+	}
+	if info.IsDir() {
+		return path, nil
+	}
+	if info.Mode().IsRegular() {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".iso", ".mdf", ".mds":
+			return path, nil
+		}
+	}
+	return "", errors.New("kies een map of een ISO-, MDF- of MDS-bestand")
+}
+
+// Copy a mounted Allied disc so one optical drive can supply both discs.
+func (a *installer) capture(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&request); err != nil {
+		reject(w, http.StatusBadRequest, "Kies het station met de Allied-cd.")
+		return
+	}
+	path, err := validateMedia(request.Path)
+	if err != nil {
+		reject(w, http.StatusBadRequest, "Kies het station met de Allied-cd.")
+		return
+	}
+	a.mu.Lock()
+	if a.closing || a.picking || a.state.Status == "running" {
+		a.mu.Unlock()
+		reject(w, http.StatusConflict, "Wacht tot de huidige actie is afgerond.")
+		return
+	}
+	a.picking = true
+	a.mu.Unlock()
+
+	snapshot, err := captureDisc(path, a.scratch)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.picking = false
+	if err != nil {
+		reject(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if a.snapshot != "" {
+		_ = os.RemoveAll(a.snapshot)
+	}
+	a.snapshot = snapshot
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func captureDisc(root, scratch string) (string, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", errors.New("Kies het station met de Allied-cd.")
+	}
+	allied := false
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && strings.EqualFold(entry.Name(), "ra1.dsk") {
+			allied = true
+		}
+	}
+	if !allied {
+		return "", errors.New("Plaats de Allied-cd en kies de hoofdmap van het station.")
+	}
+	snapshot, err := os.MkdirTemp(scratch, "allied-")
+	if err != nil {
+		return "", err
+	}
+	// The importer reads INSTALL and the individual game archives at the root.
+	// Keep the media's filenames and casing intact.
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(snapshot, rel)
+		if entry.IsDir() {
+			if rel == "." {
+				return nil
+			}
+			if !strings.EqualFold(strings.SplitN(rel, string(os.PathSeparator), 2)[0], "install") {
+				return filepath.SkipDir
+			}
+			return os.Mkdir(target, 0755)
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(rel)) {
+		case ".dsk", ".mix":
+		default:
+			if !strings.ContainsRune(rel, os.PathSeparator) {
+				return nil
+			}
+		}
+		return copyMediaFile(path, target)
+	})
+	if err != nil {
+		_ = os.RemoveAll(snapshot)
+		return "", fmt.Errorf("De Allied-cd kon niet worden gekopieerd: %w", err)
+	}
+	return snapshot, nil
+}
+
+func copyMediaFile(source, target string) error {
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	output, err := os.Create(target)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(output, input)
+	return errors.Join(err, output.Close())
+}
+
+func (a *installer) startBuild(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Discs       [2]string `json:"discs"`
+		Reuse       bool      `json:"reuse"`
+		UseSnapshot bool      `json:"useSnapshot"`
+		Patch       string    `json:"patch"`
+		hdRequest
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&request); err != nil {
+		reject(w, http.StatusBadRequest, "De cd-keuze kon niet worden gelezen.")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing || a.picking || a.state.Status == "running" {
+		reject(w, http.StatusConflict, "Wacht tot de huidige actie is afgerond.")
+		return
+	}
+	var discs []string
+	if request.Patch != "" && !request.Reuse {
+		if !filepath.IsAbs(request.Patch) || !strings.EqualFold(filepath.Ext(request.Patch), ".exe") || !regularFile(request.Patch) {
+			reject(w, http.StatusBadRequest, "Kies het officiële Engelstalige 1.006-updatebestand.")
+			return
+		}
+	}
+	if request.Reuse {
+		if !a.sourcesAvailable() {
+			reject(w, http.StatusConflict, "Kies de twee cd’s om de installatie te beginnen.")
+			return
+		}
+	} else {
+		if request.UseSnapshot {
+			if a.snapshot == "" {
+				reject(w, http.StatusBadRequest, "Lees eerst de Allied-cd in.")
+				return
+			}
+			request.Discs[0] = a.snapshot
+		}
+		var infos [2]os.FileInfo
+		for i, path := range request.Discs {
+			path, err := validateMedia(path)
+			if err != nil {
+				reject(w, http.StatusBadRequest, fmt.Sprintf("Cd %d: %s.", i+1, err))
+				return
+			}
+			discs = append(discs, path)
+			infos[i], _ = os.Stat(path)
+		}
+		if infos[0] != nil && infos[1] != nil && os.SameFile(infos[0], infos[1]) {
+			reject(w, http.StatusBadRequest, "Kies voor elke cd een eigen bron.")
+			return
+		}
+	}
+	hd, err := request.hdRequest.checked()
+	if err != nil {
+		reject(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	release, err := reserveBuild(a.root)
+	if err != nil {
+		reject(w, http.StatusConflict, err.Error())
+		return
+	}
+	a.beginBuild(a.root, discs, request.Patch, release, false, "", hd)
+	reply(w, http.StatusAccepted, a.state)
+}
+
+// Caller holds a.mu and the target installation lock.
+func (a *installer) beginBuild(root string, discs []string, patch string, release func(), update bool, backup string, hd hdRequest) {
+	a.state = setupState{
+		Candidates: a.state.Candidates, Preferred: a.state.Preferred, Root: a.root, Target: root, Update: update, Backup: backup, Status: "running", Caption: "Installatie voorbereiden", StartedAt: time.Now().Unix(),
+		Log: []string{}, SourcesAvailable: a.sourcesAvailable(),
+	}
+	go func() {
+		err := a.build(root, discs, patch, update)
+		if err == nil && !regularFile(hostPath(root)) {
+			err = errors.New("De build eindigde zonder een speelbare installatie.")
+		}
+		if err == nil {
+			a.prepareHD(root, hd)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		release()
+		a.state.SourcesAvailable = a.sourcesAvailable()
+		if err != nil {
+			a.state.Status = "error"
+			a.state.Error = err.Error()
+		} else {
+			a.state.Status = "done"
+			a.state.Ready = a.canPlay()
+		}
+	}()
+}
+
+func (a *installer) build(root string, discs []string, patch string, update bool) error {
+	dir, err := os.MkdirTemp("", "ra2-cd-setup-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "setup.log")
+	cmd := buildCommand(root, path, discs, patch, update)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer ticker.Stop()
+	var file *os.File
+	defer func() {
+		if file != nil {
+			_ = file.Close()
+		}
+	}()
+	var pending []byte
+	read := func(final bool) {
+		if file == nil {
+			file, _ = os.Open(path)
+		}
+		if file == nil {
+			return
+		}
+		var buffer [8192]byte
+		for {
+			n, err := file.Read(buffer[:])
+			for _, b := range buffer[:n] {
+				if b == '\n' {
+					a.record(string(pending))
+					pending = pending[:0]
+				} else if len(pending) < 8192 {
+					pending = append(pending, b)
+				}
+			}
+			if err != nil || n == 0 {
+				break
+			}
+		}
+		if final && len(pending) != 0 {
+			a.record(string(pending))
+		}
+	}
+	for {
+		select {
+		case <-ticker.C:
+			read(false)
+		case err := <-done:
+			read(true)
+			if err != nil {
+				if output, ok := err.(*exec.ExitError); ok && output.ExitCode() == 1223 {
+					return errors.New("Windows heeft het verzoek om toestemming geannuleerd.")
+				}
+				return fmt.Errorf("Installatie afgebroken (%w). Bekijk het installatielog voor de laatste stap.", err)
+			}
+			return nil
+		}
+	}
+}
+
+func pickerTitle(kind string, english bool) string {
+	titles := map[string][2]string{
+		"folder":       {"Kies een cd-station of map", "Select a CD drive or folder"},
+		"hd-source":    {"Kies je map met PNG’s", "Select your PNG folder"},
+		"installation": {"Kies de Recomp-installatiemap", "Select the Recomp installation folder"},
+		"patch":        {"Kies de officiële 1.006-update", "Select the official 1.006 update"},
+		"image":        {"Kies een cd-image", "Select a disc image"},
+	}
+	if english {
+		return titles[kind][1]
+	}
+	return titles[kind][0]
+}
+
+func (a *installer) record(line string) {
+	line = strings.TrimSpace(strings.TrimPrefix(ansiPattern.ReplaceAllString(line, ""), "\ufeff"))
+	if line == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if m := stepPattern.FindStringSubmatch(line); m != nil {
+		a.state.Step, _ = strconv.Atoi(m[1])
+		a.state.Total, _ = strconv.Atoi(m[2])
+		a.state.Caption = m[3]
+	}
+	if len(a.state.Log) == 160 {
+		copy(a.state.Log, a.state.Log[1:])
+		a.state.Log = a.state.Log[:159]
+	}
+	a.state.Log = append(a.state.Log, line)
+}
+
+// A browser or dialog can use stderr without writing into the setup log.
+func detached(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}

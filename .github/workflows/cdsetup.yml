@@ -1,0 +1,44 @@
+name: CD installer and updater
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: launcher/cdsetup/go.mod
+          cache-dependency-path: launcher/cdsetup/go.sum
+      - run: go -C launcher/cdsetup test ./...
+
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: launcher/cdsetup/go.mod
+          cache-dependency-path: launcher/cdsetup/go.sum
+      - run: python3 tools/package_cdsetup.py --version "$GITHUB_SHA" --output dist/cdsetup
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ra2-cdsetup
+          path: dist/cdsetup/
+          if-no-files-found: error

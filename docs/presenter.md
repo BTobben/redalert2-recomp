@@ -69,11 +69,9 @@ A `--scale` or `--fullscreen` on the command line wins over the file.
   (`0x00A8EB60` +0x24/+0x28, the object the settings reader is called on at
   `0x0052C630`), because the game saves its own options on exit and would put
   the old size back. 3840x2160 needs the sidebar fix in [hires.md](hires.md).
-  Red Alert 2 (`RA2.INI`, options at `0x00A40B18` +0x20/+0x24) sets its mode
-  once, before the main menu: it starts a battle in the options' size only
-  with `[Video] AllowModeToggle=yes`, and with that on it faults, the original
-  code too. So there the menu says *restarts the game*, and after a pick asks
-  to restart now (the same mod and arguments, as a mod change does).
+  Red Alert 2 (`RA2.INI`) changes to the chosen resolution when the next
+  battle starts. Its 800×600 menus use the original shell art. With an explicit
+  `[Video] AllowModeToggle=no`, the Windows presenter offers a restart instead.
   Playtests: `res-f10-saved` picks a size (`--resolution WxH@s`), quits from
   the menu and checks the game's own save kept it; `res-next-battle` (Yuri's
   Revenge) checks the next skirmish opens at it.
@@ -310,3 +308,50 @@ reaching its button:
 [present] click at game 714,262 -> Button 01F52A42 (id 1559) at 70,21
 [game] Capture_Mouse()
 ```
+
+## Motion interpolation on native Linux
+
+For the Red Alert 2 build, pass `--motion` to let the display render at its
+refresh rate while the game runs on its own thread. The game publishes
+completed snapshots for the presenter. When a snapshot is still being prepared,
+the presenter draws from its frame history. It estimates camera and local
+object movement from consecutive battlefield images. It keeps
+recent frames in GPU memory and interpolates between their capture times. While
+scrolling, the renderer copies overlapping terrain on the GPU and uploads only
+rectangles whose source pixels changed. The sidebar and command bar use the
+latest game image. Rendering cannot advance the simulation.
+
+This mode is experimental. It needs an accelerated SDL renderer and SDL 2.0.18
+or newer. Teleports, cuts and movement without a reliable match may still jump.
+The frame history typically adds about one to two source-frame intervals of
+visual latency. Run
+without `--motion` for the regular presenter.
+
+For performance tests, `--motion-fps 200` replaces display sync with a 200 fps
+cap. `RA2_MOTION_TRACE=1` reports drawing calls, captured source pictures and
+motion-inferred frames separately. A high draw rate can include repeated
+pictures, and the monitor refresh rate still limits what you can see.
+
+In native Linux Red Alert 2, turn the wheel over the battlefield or use
+`+` / `-` (the number pad works too) to change the tactical zoom from 100% to
+200%. The presenter keeps the point under the cursor in place and eases between
+steps over 120 ms. Near a map edge the crop stops at the available image.
+The guest resolution stays fixed. Above a 1080-line game mode, the Linux host
+lays out the sidebar at 1080 lines and scales the sidebar and command bar to the
+display. Clicks and drag selection use the coordinates of the visible map and HUD.
+The Keyboard Options window includes separate buttons for rebinding Zoom in
+and Zoom out. Escape cancels a binding change. With menus open, the wheel
+navigates lists and drop-downs.
+
+Smooth scaling averages multiple samples from local HD sprites and vehicles
+at the original pixel density. The installer prepares PCX images and indexed SHP
+sprites from the user's local game. The CPU artwork filter uses a two-times
+contour pass. PCX images retain their source alpha and indexed SHP frames keep
+transparent and team-color regions in their original palette ranges.
+
+On Linux, `RA2_HD_TERRAIN=1` enables an experimental contour filter on the game's
+composed terrain surface. The frame must match the terrain pixel and its neighbours
+before the overlay is applied. This keeps the original terrain layout, fog, units
+and other draws. `RA2_HD_TEXT=1` enables an experimental two-times coverage layer for
+fully visible BitFont glyphs on the game surfaces. It uses the game's bitmap font,
+text position and colors. Neither runtime option generates a texture archive.

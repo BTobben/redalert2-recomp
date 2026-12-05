@@ -27,10 +27,29 @@
 #include "oracle.h"
 #include "present.h"
 #include "hdvox.h"
+#include "hdart.h"
 #include "mods.h"
 #include "audio.h"
 #include "recomp_target.h"   /* the binary this build runs: run_lift.py --target */
 #include "resolutions.h"     /* the virtual display's modes (hl_EnumDisplayModes) */
+
+#ifdef RA2_TARGET_GAME
+/* Match the native Linux host's maximum simulation rate at Fastest. */
+void ra2_limit_battle_ticks(int uncapped) {
+    static DWORD last;
+    if (!uncapped) {
+        last = 0;
+        return;
+    }
+    DWORD elapsed = timeGetTime() - last;
+    if (last && elapsed < 13) {
+        int depth = mach_release();
+        Sleep(13 - elapsed);
+        mach_reacquire(depth);
+    }
+    last = timeGetTime();
+}
+#endif
 
 extern const uint32_t ra2_entry_va;    /* recomp_dispatch.c */
 
@@ -361,7 +380,53 @@ static void shim_focus_query(void) {    /* GetActiveWindow, GetForegroundWindow,
 
 /* Dialogs the same way: a top-level one is created hidden (WS_VISIBLE
  * cleared in the template for the call), made invisible, then shown. */
+#ifdef RA2_TARGET_GAME
+typedef HWND display_window;
+#include "display_buttons.h"
+static display_window display_child(HWND h,int id) { return GetDlgItem(h,id); }
+static display_rect display_bounds(HWND h) {
+    RECT r = {0};
+    GetWindowRect(h,&r);
+    return (display_rect){r.left,r.top,r.right-r.left,r.bottom-r.top};
+}
+static display_window display_relative(HWND h,int first) {
+    return GetWindow(h,first ? GW_CHILD : GW_HWNDNEXT);
+}
+static void display_create(HWND h,int id) {
+    CreateWindowExA(WS_EX_NOPARENTNOTIFY,"ComboBox","",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST |
+                    CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
+                    0,0,180,148,h,(HMENU)(uintptr_t)id,GetModuleHandleA(NULL),NULL);
+}
+static void display_position(HWND h,display_rect r) {
+    SetWindowPos(h,NULL,r.x,r.y,r.w,r.h,SWP_NOZORDER|SWP_NOACTIVATE);
+}
+static void display_add_choice(HWND h,const char *label) {
+    SendMessageA(h,WW_COMBO_APPEND,0,(LPARAM)label);
+}
+static int display_combo_message(HWND h,unsigned message,unsigned value) {
+    return (int)SendMessageA(h,message,value,0);
+}
+static LRESULT CALLBACK display_window_proc(HWND h,UINT m,WPARAM w,LPARAM l) {
+    if (m == WM_COMMAND && display_command(h,(unsigned)w,(HWND)l)) return 1;
+    WNDPROC previous = (WNDPROC)GetPropA(h,"RA2DisplayPreviousProc");
+    if (m == WM_NCDESTROY) RemovePropA(h,"RA2DisplayPreviousProc");
+    return CallWindowProcA(previous,h,m,w,l);
+}
+static LRESULT CALLBACK display_button_hook(int code, WPARAM wp, LPARAM lp) {
+    if (code >= 0) {
+        const CWPSTRUCT *msg = (const CWPSTRUCT *)lp;
+        if (msg->message == WM_INITDIALOG) display_init(msg->hwnd);
+    }
+    return CallNextHookEx(NULL,code,wp,lp);
+}
+#endif
 static void shim_CreateDialogIndirectParamA(void) {
+#ifdef RA2_TARGET_GAME
+    int resource_id = g_last_dialog;
+    static HHOOK display_hook;
+    if (!display_hook) display_hook = SetWindowsHookExA(WH_CALLWNDPROC,display_button_hook,NULL,GetCurrentThreadId());
+#endif
     uint8_t* t = (uint8_t*)(uintptr_t)ARG(1);
     int ex = *(uint16_t*)(t + 2) == 0xFFFF;             /* DLGTEMPLATEEX */
     uint32_t* style = (uint32_t*)(t + (ex ? 12 : 0));
@@ -377,6 +442,15 @@ static void shim_CreateDialogIndirectParamA(void) {
         SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
         if (saved & WS_VISIBLE) ShowWindow(h, SW_SHOWNOACTIVATE);
     }
+#ifdef RA2_TARGET_GAME
+    if (h && display_dialog(resource_id) && display_child(h,DISPLAY_FILTER)) {
+        WNDPROC previous = (WNDPROC)GetWindowLongPtrA(h,GWLP_WNDPROC);
+        if (previous && SetPropA(h,"RA2DisplayPreviousProc",(HANDLE)previous)) {
+            SetWindowLongPtrA(h,GWLP_WNDPROC,(LONG_PTR)display_window_proc);
+            display_layout(h,resource_id);
+        }
+    }
+#endif
     if (h) input_dialog_created(h, g_last_dialog);
     g_eax = (uint32_t)(uintptr_t)h;
     g_esp += 4 + 5 * 4;
@@ -953,6 +1027,7 @@ int host_frame_hd(uint32_t* out, int maxw, int maxh, int* pw, int* ph) {
     EnterCriticalSection(&g_snap_lock);
     if (!snapshot(&w, &h, &bpp, &pitch)) { LeaveCriticalSection(&g_snap_lock); return -1; }
     int N = ra2_vox_scale();
+    if (N * w > maxw || N * h > maxh) N = 2;
     int ok = bpp == 16 && N * w <= maxw && N * h <= maxh;
     if (ok) ok = hdvox_compose(g_snap, pitch, w, h, out, N);   /* 0: the scale changed just now */
     LeaveCriticalSection(&g_snap_lock);
@@ -970,10 +1045,11 @@ int host_frame_overlay(uint32_t* base, uint32_t* ov, int maxw, int maxh, int* pw
                        int* dx, int* dy, int* dw, int* dh) {
     int w, h, bpp, pitch;
     *dx = *dy = *dw = *dh = 0;
-    if (!ra2_vox_hd_on || !ra2_vox_hd_show) return 0;
+    if ((!ra2_vox_hd_on || !ra2_vox_hd_show) && !hdart_available()) return 0;
     EnterCriticalSection(&g_snap_lock);
     if (!snapshot(&w, &h, &bpp, &pitch)) { LeaveCriticalSection(&g_snap_lock); return -1; }
     int N = ra2_vox_scale();                   /* 2 or 3; the Nx frame must fit maxw x maxh */
+    if (N * w > maxw || N * h > maxh) N = 2;
     int ok = bpp == 16 && N * w <= maxw && N * h <= maxh;
     if (ok) {
         for (int y = 0; y < h; y++) {
@@ -985,7 +1061,7 @@ int host_frame_overlay(uint32_t* base, uint32_t* ov, int maxw, int maxh, int* pw
                 row[x] = (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
             }
         }
-        N = hdvox_overlay(g_snap, pitch, w, h, ov, N, dx, dy, dw, dh);   /* display scale: Nx, or 1 if AA */
+        N = hdart_overlay(g_snap, pitch, w, h, ov, N, 0, dx, dy, dw, dh); /* display scale: Nx, or 1 if AA */
     }
     LeaveCriticalSection(&g_snap_lock);
     *pw = w;
@@ -1172,7 +1248,7 @@ static DWORD WINAPI recorder(LPVOID unused) {
  * The guest is gamemd.exe in the game folder, not this host. Its hInstance
  * (resources, window classes) comes from GetModuleHandleA(NULL), and it finds
  * its files relative to GetModuleFileNameA. */
-static char g_guest_exe[MAX_PATH], g_guest_cmdline[MAX_PATH + 8];
+static char g_guest_exe[MAX_PATH], g_guest_cmdline[MAX_PATH + 12];
 
 static void shim_GetModuleHandleA(void) {
     g_eax = ARG(0) ? (uint32_t)(uintptr_t)GetModuleHandleA((LPCSTR)(uintptr_t)ARG(0))
@@ -1659,6 +1735,7 @@ int main(int argc, char** argv) {
     if (g_audio_trace) CloseHandle(CreateThread(NULL, 0, tr_report, NULL, 0, NULL));
     if (g_record && g_classic) { fprintf(stderr, "--record needs the virtual display (not --classic)\n"); return 1; }
     GetFullPathNameA(exe, MAX_PATH, exe_full, NULL);
+    hdart_open();
     GetFullPathNameA(game, MAX_PATH, game_full, NULL);
     if (g_record) {                    /* the run chdirs into game\ */
         static char rec_full[MAX_PATH];
@@ -1667,7 +1744,10 @@ int main(int argc, char** argv) {
     }
     _snprintf(g_guest_exe, sizeof g_guest_exe - 1, "%s\\" RA2_EXE_NAME, game_full);
     mods_start(game_full, mod);         /* mods\<game>\<name> over the game's folder (mods.c) */
-    _snprintf(g_guest_cmdline, sizeof g_guest_cmdline - 1, "\"%s\"", g_guest_exe);
+    char cd_marker[MAX_PATH + 20];
+    _snprintf(cd_marker, sizeof cd_marker, "%s\\.recomp-cd.json", game_full);
+    _snprintf(g_guest_cmdline, sizeof g_guest_cmdline - 1, "\"%s\"%s", g_guest_exe,
+              GetFileAttributesA(cd_marker) != INVALID_FILE_ATTRIBUTES ? " -CD." : "");
 
     /* binkw32.dll ships in the game folder, so imports bind from there. But the
      * folder also carries DDrawCompat as ddraw.dll, and that is a fullscreen

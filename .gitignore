@@ -52,6 +52,9 @@ original/
 *.iso
 *.zip
 
+# Locally prepared artwork and model downloads
+/hd-textures/
+
 # Generated from the binary, never committed: the lifted C, the catalog,
 # RTTI/vtable dumps and every other analysis of gamemd.exe.
 src/recomp/gen/
