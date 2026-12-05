@@ -42,6 +42,6 @@ The wizard opens locally in your browser. Select **English** in the language pic
 
 ## HD artwork
 
-After a successful build, the wizard prepares artwork from your local game files. It reuses a complete pack when the sources and processing settings match. Automatic mode can use Real-ESRGAN for colour images on a supported discrete Vulkan GPU. It uses offline 2× Edge2x on the CPU when a suitable GPU is unavailable or GPU processing fails. Indexed sprites use CPU processing to preserve transparency and team colours. To choose another method or skip preparation, open **Advanced settings → Prepare HD artwork**. Recomp loads the generated artwork from `hd-textures/game-artwork/`.
+After a successful build, the wizard prepares artwork from your local game files. It reuses a complete pack when the sources and processing settings match. Automatic mode uses Real-ESRGAN for large opaque images on a supported discrete Vulkan GPU. The wizard mixes the 2× result with the source artwork to retain its texture and colour. Small images and indexed sprites use the CPU to preserve fine edges, transparency and team colours. The offline 2× CPU filter also handles any image the GPU cannot process or that fails validation. To choose another method or skip preparation, open **Advanced settings → Prepare HD artwork**. Recomp loads the generated artwork from `hd-textures/game-artwork/`.
 
 The screenshots show the Linux wizard with example paths and test files. The Windows wizard uses the same screens and can also offer shortcut and installation-location options.

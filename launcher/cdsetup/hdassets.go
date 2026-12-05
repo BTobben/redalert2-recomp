@@ -20,19 +20,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
 
 const (
-	hdScale      = 2
-	hdModel      = "realesr-animevideov3"
-	hdVersion    = "v0.2.5.0"
-	hdCacheDir   = "hd-textures"
-	hdGPURecipe  = hdVersion + "/" + hdModel + "/2x/validated-source-alpha"
-	hdArchiveMax = 64 << 20
-	hdCPURecipe  = "scale2x/v1/source-alpha"
-	hdGameRecipe = "edge2x/v1/source-alpha"
+	hdScale       = 2
+	hdModel       = "realesr-animevideov3"
+	hdVersion     = "v0.2.5.0"
+	hdCacheDir    = "hd-textures"
+	hdGPURecipe   = hdVersion + "/" + hdModel + "/2x/isolated-source-alpha/v2"
+	hdBlendRecipe = hdGPURecipe + "/source-blend50/v1"
+	hdArchiveMax  = 64 << 20
+	hdCPURecipe   = "scale2x/v1/source-alpha"
+	hdGameRecipe  = "edge2x/v1/source-alpha"
 )
 
 type hdAsset struct {
@@ -52,6 +54,7 @@ type hdManifest struct {
 	SourceID      string           `json:"sourceId,omitempty"`
 	IndexedRecipe string           `json:"indexedRecipe,omitempty"`
 	RasterRecipe  string           `json:"rasterRecipe,omitempty"`
+	GPUFallbacks  int              `json:"gpuFallbacks,omitempty"`
 }
 
 type hdRequest struct {
@@ -171,7 +174,7 @@ func hdEngine(ctx context.Context, cache, stage string) (string, error) {
 	return filepath.Join(stage, exe), nil
 }
 
-func validateGPUArtwork(input, output string) error {
+func validateGPUArtwork(input, output string, blend bool) error {
 	file, err := os.Open(input)
 	if err != nil {
 		return err
@@ -193,7 +196,7 @@ func validateGPUArtwork(input, output string) error {
 	if !artworkMatchesSource(src, upscaled) {
 		return errors.New("GPU-uitvoer wijkt sterk af van de originele afbeelding")
 	}
-	if opaque, ok := src.(interface{ Opaque() bool }); ok && opaque.Opaque() {
+	if !blend && artworkOpaque(src) {
 		return nil
 	}
 	bounds := upscaled.Bounds()
@@ -204,6 +207,9 @@ func validateGPUArtwork(input, output string) error {
 			_, _, _, alpha := src.At(sourceOrigin.X+x/hdScale, sourceOrigin.Y+y/hdScale).RGBA()
 			c := color.NRGBAModel.Convert(upscaled.At(bounds.Min.X+x, bounds.Min.Y+y)).(color.NRGBA)
 			c.A = uint8(alpha >> 8)
+			if blend {
+				c = blendRasterPixel(src, x, y, c)
+			}
 			dst.SetNRGBA(bounds.Min.X+x, bounds.Min.Y+y, c)
 		}
 	}
@@ -212,6 +218,30 @@ func validateGPUArtwork(input, output string) error {
 		return err
 	}
 	return replaceFile(output, encoded.Bytes(), 0600)
+}
+
+func artworkOpaque(src image.Image) bool {
+	opaque, ok := src.(interface{ Opaque() bool })
+	return ok && opaque.Opaque()
+}
+
+// Preserve the source's texture and colour while retaining half the model's
+// new edge detail. The 3:1 weights sample at quarter-pixel offsets.
+func blendRasterPixel(src image.Image, x, y int, enhanced color.NRGBA) color.NRGBA {
+	r := src.Bounds()
+	sx, sy := r.Min.X+x/2, r.Min.Y+y/2
+	nx := min(r.Max.X-1, max(r.Min.X, sx+2*(x%2)-1))
+	ny := min(r.Max.Y-1, max(r.Min.Y, sy+2*(y%2)-1))
+	a := color.NRGBAModel.Convert(src.At(sx, sy)).(color.NRGBA)
+	b := color.NRGBAModel.Convert(src.At(nx, sy)).(color.NRGBA)
+	c := color.NRGBAModel.Convert(src.At(sx, ny)).(color.NRGBA)
+	d := color.NRGBAModel.Convert(src.At(nx, ny)).(color.NRGBA)
+	mix := func(a, b, c, d, enhanced uint8) uint8 {
+		source := (9*int(a) + 3*int(b) + 3*int(c) + int(d) + 8) / 16
+		return uint8((source + int(enhanced) + 1) / 2)
+	}
+	return color.NRGBA{R: mix(a.R, b.R, c.R, d.R, enhanced.R),
+		G: mix(a.G, b.G, c.G, d.G, enhanced.G), B: mix(a.B, b.B, c.B, d.B, enhanced.B), A: enhanced.A}
 }
 
 // Correct dimensions alone miss black output and bands of corrupted colors.
@@ -338,63 +368,95 @@ func renderHDWithCPU(data []byte, output string, smoothEdges bool) error {
 
 type hdVulkanError struct{ error }
 
-func renderHDWithVulkan(cache, stage, in, out string, pending map[string]hdAsset, progress func(string)) error {
+func renderHDWithVulkan(cache, stage, in, out string, pending map[string]hdAsset, blend bool, progress func(string)) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 	progress("Real-ESRGAN voorbereiden")
 	engine, err := hdEngine(ctx, cache, stage)
 	if err != nil {
-		return hdVulkanError{err}
+		return 0, hdVulkanError{err}
 	}
-	progress(fmt.Sprintf("HD-afbeeldingen maken (%d)", len(pending)))
-	cmd := exec.CommandContext(ctx, engine, "-i", in, "-o", out, "-n", hdModel, "-s", "2", "-f", "png")
+	keys := make([]string, 0, len(pending))
+	for key := range pending {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	fallbacks, failures := 0, 0
+	for i, key := range keys {
+		input, output := filepath.Join(in, key), filepath.Join(out, key)
+		if i%4 == 0 {
+			progress(fmt.Sprintf("HD-afbeeldingen maken (%d/%d)", i+1, len(keys)))
+		}
+		if failures < 3 && ctx.Err() == nil {
+			if err := renderVulkanAsset(ctx, engine, stage, input, output, blend); err == nil {
+				failures = 0
+				continue
+			} else {
+				progress(fmt.Sprintf("%s: %v", pending[key].Name, err))
+			}
+			failures++
+		}
+		fallbacks++
+		data, err := os.ReadFile(input)
+		if err != nil {
+			return 0, err
+		}
+		if err := renderHDWithCPU(data, output, blend); err != nil {
+			return 0, fmt.Errorf("%s: %w", pending[key].Name, err)
+		}
+	}
+	if fallbacks > 0 {
+		progress(fmt.Sprintf("HD-afbeeldingen op de CPU hersteld (%d)", fallbacks))
+	}
+	return fallbacks, nil
+}
+
+func renderVulkanAsset(ctx context.Context, engine, stage, input, output string, blend bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, engine, "-i", input, "-o", output, "-n", hdModel, "-s", "2",
+		"-t", "64", "-j", "1:1:1", "-f", "png")
 	cmd.Dir = stage
 	configureHDEngine(cmd)
 	stderr := new(bytes.Buffer)
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		return hdVulkanError{fmt.Errorf("Real-ESRGAN: %w (%s)", err, strings.TrimSpace(stderr.String()))}
+		return fmt.Errorf("Real-ESRGAN: %w (%s)", err, strings.TrimSpace(stderr.String()))
 	}
-	for key, asset := range pending {
-		render := filepath.Join(out, key)
-		size, err := pngSize(render)
-		if err != nil || size.Width != asset.Width*hdScale || size.Height != asset.Height*hdScale {
-			return hdVulkanError{fmt.Errorf("Real-ESRGAN leverde geen geldige 2×-afbeelding voor %s.", asset.Name)}
-		}
-		if err := validateGPUArtwork(filepath.Join(in, key), render); err != nil {
-			return hdVulkanError{fmt.Errorf("Real-ESRGAN leverde onbruikbare uitvoer voor %s: %w", asset.Name, err)}
-		}
+	// The engine can exit successfully after an asynchronous Vulkan error.
+	if strings.Contains(stderr.String(), "failed") {
+		return errors.New("Real-ESRGAN meldde een Vulkan-fout")
 	}
-	return nil
+	return validateGPUArtwork(input, output, blend)
 }
 
-func generateArtworkPack(cache string, q hdRequest, sourceID string, indexed []hdIndexedAsset, progress func(string)) (int, error) {
+func generateArtworkPack(cache string, q hdRequest, sourceID string, indexed []hdIndexedAsset, progress func(string)) (int, int, error) {
 	source := q.HDSource
 	if relative, err := filepath.Rel(cache, source); err == nil &&
 		(relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))) {
-		return 0, errors.New("Kies je bronmap met PNG’s buiten de map hd-textures.")
+		return 0, 0, errors.New("Kies je bronmap met PNG’s buiten de map hd-textures.")
 	}
 	objects := filepath.Join(cache, "images")
 	if err := os.MkdirAll(objects, 0700); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	stage, err := os.MkdirTemp(cache, ".prepare-*")
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer os.RemoveAll(stage)
 	in, out := filepath.Join(stage, "in"), filepath.Join(stage, "out")
 	if err := os.Mkdir(out, 0700); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	model, recipe := "scale2x", hdCPURecipe
+	model, cpuRecipe := "scale2x", hdCPURecipe
 	if sourceID != "" {
-		model, recipe = "edge2x", hdGameRecipe
+		model, cpuRecipe = "edge2x", hdGameRecipe
 	}
 	if q.HDMethod == "vulkan" {
-		model, recipe = hdModel, hdGPURecipe
+		model = hdModel
 		if err := os.Mkdir(in, 0700); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 	}
 	manifest := hdManifest{Version: 1, Scale: hdScale, Model: model, SourceID: sourceID, Indexed: indexed}
@@ -403,6 +465,7 @@ func generateArtworkPack(cache string, q hdRequest, sourceID string, indexed []h
 		manifest.RasterRecipe = hdRasterRecipe
 	}
 	pending := make(map[string]hdAsset)
+	gpu := make(map[string]hdAsset)
 	rasterSources := make(map[string]string)
 	err = filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -426,17 +489,31 @@ func generateArtworkPack(cache string, q hdRequest, sourceID string, indexed []h
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+		useGPU := q.HDMethod == "vulkan"
+		recipe := cpuRecipe
+		var sample uint64
+		if sourceID != "" {
+			src, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			sample = artworkSample(src)
+			// Small UI artwork stays on the indexed or CPU path. Large
+			// opaque PCXs are the assets that can benefit from restoration.
+			useGPU = useGPU && size.Width >= 128 && size.Height >= 96 && artworkOpaque(src)
+		}
+		if useGPU {
+			recipe = hdGPURecipe
+			if sourceID != "" {
+				recipe = hdBlendRecipe
+			}
+		}
 		hasher := sha256.New()
 		io.WriteString(hasher, recipe+"\x00")
 		hasher.Write(data)
 		key := hex.EncodeToString(hasher.Sum(nil)) + ".png"
-		asset := hdAsset{Name: filepath.ToSlash(name), Image: "images/" + key, Width: size.Width, Height: size.Height}
+		asset := hdAsset{Name: filepath.ToSlash(name), Image: "images/" + key, Width: size.Width, Height: size.Height, SourceSample: sample}
 		if sourceID != "" {
-			source, err := png.Decode(bytes.NewReader(data))
-			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-			asset.SourceSample = artworkSample(source)
 			rasterSources[key] = path
 		}
 		manifest.Assets = append(manifest.Assets, asset)
@@ -448,7 +525,8 @@ func generateArtworkPack(cache string, q hdRequest, sourceID string, indexed []h
 			return nil
 		}
 		pending[key] = asset
-		if q.HDMethod == "vulkan" {
+		if useGPU {
+			gpu[key] = asset
 			return os.WriteFile(filepath.Join(in, key), data, 0600)
 		}
 		if len(pending) == 1 {
@@ -460,36 +538,38 @@ func generateArtworkPack(cache string, q hdRequest, sourceID string, indexed []h
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if len(manifest.Assets)+len(indexed) == 0 {
-		return 0, errors.New("De gekozen map bevat geen PNG-bestanden.")
+		return 0, 0, errors.New("De gekozen map bevat geen PNG-bestanden.")
 	}
 	if len(pending) > 0 {
-		if q.HDMethod == "vulkan" {
-			if err := renderHDWithVulkan(cache, stage, in, out, pending, progress); err != nil {
-				return 0, err
+		if len(gpu) > 0 {
+			fallbacks, err := renderHDWithVulkan(cache, stage, in, out, gpu, sourceID != "", progress)
+			if err != nil {
+				return 0, 0, err
 			}
+			manifest.GPUFallbacks = fallbacks
 		}
 		for key := range pending {
 			if err := os.Rename(filepath.Join(out, key), filepath.Join(objects, key)); err != nil {
-				return 0, err
+				return 0, 0, err
 			}
 		}
 	}
 	if sourceID != "" {
 		if err := prepareRasterLayers(objects, rasterSources); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 		if err := writeRuntimeArtworkIndex(cache, manifest); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 	}
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return len(manifest.Assets) + len(indexed), replaceFile(filepath.Join(cache, "manifest.json"), data, 0600)
+	return len(manifest.Assets) + len(indexed), manifest.GPUFallbacks, replaceFile(filepath.Join(cache, "manifest.json"), data, 0600)
 }
 
 func prepareHDFromCLI(path, method string) error {
@@ -598,14 +678,16 @@ func prepareArtwork(root string, q hdRequest, progress func(string)) (output str
 	if q.HDMethod == "" || q.HDMethod == "auto" {
 		q.HDMethod = preferredHDMethod()
 	}
-	count, err = generateArtworkPack(cache, q, sourceID, indexed.assets, progress)
+	var gpuFallbacks int
+	count, gpuFallbacks, err = generateArtworkPack(cache, q, sourceID, indexed.assets, progress)
+	fellBack = gpuFallbacks > 0
 	var gpuErr hdVulkanError
 	if errors.As(err, &gpuErr) {
 		fellBack = true
 		progress(gpuErr.Error())
 		progress("Real-ESRGAN niet beschikbaar. Verder met CPU.")
 		q.HDMethod = "cpu"
-		count, err = generateArtworkPack(cache, q, sourceID, indexed.assets, progress)
+		count, _, err = generateArtworkPack(cache, q, sourceID, indexed.assets, progress)
 	}
 	return cache, count, false, fellBack, err
 }

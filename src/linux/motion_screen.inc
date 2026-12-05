@@ -859,9 +859,12 @@ static int motion_present(uint64_t stamp, int *estimated, int *new_frame) {
         }
         if (zoomed) SDL_RenderSetClipRect(g_ren, NULL);
         SDL_Texture *live = motion.endpoints[(motion.next + MOTION_HISTORY - 1) % MOTION_HISTORY].scene;
-        if (zoomed || whole_world || scene != live) {
-            SDL_SetTextureScaleMode(live, filter);
-            copy_battle_hud(live, picture, motion.world, w, h);
+        /* The 2x zoom target is useful for the battlefield. Downsampling
+         * that target would also soften the original labels inside cameos. */
+        SDL_Texture *hud = motion.scene_hd_zoom ? base : live;
+        if (hud != scene || zoomed || whole_world) {
+            SDL_SetTextureScaleMode(hud, filter);
+            copy_battle_hud(hud, picture, motion.world, w, h);
         }
     } else {
         SDL_SetTextureScaleMode(base, filter);

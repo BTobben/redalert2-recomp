@@ -69,7 +69,7 @@ func writeRuntimeArtworkIndex(cache string, manifest hdManifest) error {
 	return replaceFile(filepath.Join(cache, "runtime.idx"), index.Bytes(), 0600)
 }
 
-const hdRasterRecipe = "pcx-smooth-565/v1"
+const hdRasterRecipe = "pcx-smooth-565/v2"
 
 func smoothRasterName(path string) string {
 	return strings.TrimSuffix(path, ".png") + ".smooth.png"

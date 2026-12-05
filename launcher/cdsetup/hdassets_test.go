@@ -3,6 +3,9 @@ package main
 import (
 	"image"
 	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -39,5 +42,55 @@ func TestScale2xArtworkKeepsSpriteAlpha(t *testing.T) {
 				t.Errorf("alpha (%d,%d) = %d, want %d", x, y, got, want)
 			}
 		}
+	}
+}
+
+func TestVulkanBlendKeepsHalfTheSourceAndRejectsBadOutput(t *testing.T) {
+	dir := t.TempDir()
+	src := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	src.SetNRGBA(0, 0, color.NRGBA{R: 80, A: 255})
+	src.SetNRGBA(1, 0, color.NRGBA{R: 120, A: 255})
+	out := image.NewNRGBA(image.Rect(0, 0, 4, 2))
+	for y := range 2 {
+		for x := range 4 {
+			out.SetNRGBA(x, y, color.NRGBA{R: 100, A: 255})
+		}
+	}
+	write := func(name string, img image.Image) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	input, output := write("source.png", src), write("output.png", out)
+	if err := validateGPUArtwork(input, output, true); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	got, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for x, want := range []uint8{90, 95, 105, 110} {
+		pixel := color.NRGBAModel.Convert(got.At(x, 0)).(color.NRGBA)
+		if pixel.R != want || pixel.A != 255 {
+			t.Errorf("pixel %d = %v, want red %d and opaque alpha", x, pixel, want)
+		}
+	}
+	if err := validateGPUArtwork(input, write("bad.png", image.NewRGBA(out.Bounds())), true); err == nil {
+		t.Fatal("black transparent output passed validation")
 	}
 }

@@ -153,12 +153,13 @@ recognizes PCX and PNG images and indexed SHP frames, including UI artwork, in
 supported MIX archives. Recomp reuses a complete pack when the sources and the
 artwork recipes match.
 
-The automatic method uses Real-ESRGAN for colour images when it detects a
-discrete Vulkan GPU and uses the offline 2× Edge2x filter on other systems or if
-Vulkan processing fails. The CPU prepares indexed SHP frames so their palette
-indices, transparency and frame placement are preserved. **Advanced settings →
-Prepare HD artwork** allows a different method, an optional custom PNG folder,
-or skipping preparation.
+Automatic mode uses Real-ESRGAN for large opaque menu and loading images
+when it detects a supported discrete Vulkan GPU. The wizard processes one
+image at a time and blends the 2× result with the scaled source to preserve
+texture and colour. Small images and indexed SHP frames use the CPU.
+If a GPU result fails validation, the wizard regenerates that image with
+the offline 2× CPU filter. **Advanced settings → Prepare HD artwork**
+offers a method selection, an optional custom PNG folder and a skip option.
 
 Generated game artwork lives under `hd-textures/game-artwork/`. At install
 time Recomp saves the changed 2× sprite pixels and their corner masks. It

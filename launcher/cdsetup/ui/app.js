@@ -142,7 +142,8 @@ function translated(message) {
   return message.replace(/^HD-pakket opgeslagen in /, "HD pack saved in ")
     .replace(/^Bestaand HD-pakket gebruikt: /, "Existing HD pack reused: ")
     .replace(/^HD-artwork afgebroken: /, "HD artwork preparation stopped: ")
-    .replace(/^HD-pakket op de CPU opgeslagen in /, "HD pack generated on the CPU and saved in ")
+    .replace(/^HD-pakket met CPU-terugval opgeslagen in /, "HD pack with CPU fallback saved in ")
+    .replace(/^HD-afbeeldingen op de CPU hersteld /, "Images regenerated on the CPU ")
     .replace(/^HD-afbeeldingen maken op de CPU /, "Upscaling images on the CPU ")
     .replace(/^HD-afbeeldingen maken /, "Upscaling images ")
     .replace(/^Versieconflict in /, "Version conflict in ").replace(/^Onvolledig installatiepakket: /, "Incomplete setup package: ").replace(/^Looptijd /, "Elapsed ")
@@ -469,7 +470,7 @@ function render(next) {
     let message = "";
     if (matches) {
       if (next.hdError) message = "HD-artwork afgebroken: " + next.hdError;
-      else if (next.hdOutput) message = (next.hdReused ? "Bestaand HD-pakket gebruikt: " : next.hdFallback ? "HD-pakket op de CPU opgeslagen in " : "HD-pakket opgeslagen in ") + next.hdOutput;
+      else if (next.hdOutput) message = (next.hdReused ? "Bestaand HD-pakket gebruikt: " : next.hdFallback ? "HD-pakket met CPU-terugval opgeslagen in " : "HD-pakket opgeslagen in ") + next.hdOutput;
       else if (next.hdOnly && next.status === "running") message = next.caption;
     }
     setLabel(view.status, message);

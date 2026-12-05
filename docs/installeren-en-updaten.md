@@ -42,6 +42,6 @@ De wizard opent lokaal in je browser. Houd die open tijdens het bouwen. Reservee
 
 ## HD-artwork
 
-Na een geslaagde installatie of update bereidt de wizard het pakket uit je lokale spelbestanden voor. Een geldig bestaand pakket wordt hergebruikt. Op een geschikte losse Vulkan-GPU kan de wizard Real-ESRGAN gebruiken voor kleurenafbeeldingen. Op de CPU gebruikt hij een lokale 2×-methode. Onder **Geavanceerde instellingen → HD-artwork voorbereiden** kun je de methode kiezen of voorbereiding overslaan. Het spel laadt het resultaat uit `hd-textures/game-artwork/`.
+Na een geslaagde installatie of update bereidt de wizard het pakket uit je lokale spelbestanden voor. Een geldig bestaand pakket wordt hergebruikt. Op een geschikte losse Vulkan-GPU gebruikt de wizard Real-ESRGAN voor grote ondoorzichtige afbeeldingen. De wizard mengt het 2×-resultaat met het bronartwork om textuur en kleuren te behouden. Kleine afbeeldingen en geïndexeerde sprites worden op de CPU verwerkt. Als een GPU-resultaat de kwaliteitscontrole niet doorstaat, maakt de wizard die afbeelding opnieuw met de lokale 2×-CPU-methode. Onder **Geavanceerde instellingen → HD-artwork voorbereiden** kun je de methode kiezen of voorbereiding overslaan. Het spel laadt het resultaat uit `hd-textures/game-artwork/`.
 
 De screenshots tonen dezelfde wizard met voorbeeldpaden en testbestanden.
