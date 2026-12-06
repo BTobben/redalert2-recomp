@@ -38,7 +38,24 @@ def valid_sources(archive):
         data = archive.read(name).replace(b"\r\n", b"\n")
         if hashlib.sha256(data).hexdigest() != signature:
             raise ValueError(f"Updater fingerprint disagrees with the committed source: {name}")
+    check_resolution_presets(archive)
     check_local_files(archive)
+
+
+def check_resolution_presets(archive):
+    # The game menu, native installer, and Linux wizard should offer the same
+    # modes. The Go list also controls which values the updater will save.
+    header = archive.read("src/runtime/resolutions.h").decode()
+    table = header.split("k_res[][2]", 1)[1].split(";", 1)[0]
+    game_modes = [f"{w}x{h}" for w, h in re.findall(r"{\s*(\d+),\s*(\d+)\s*}", table)]
+    wizard = archive.read("launcher/cdsetup/ui/index.html").decode()
+    select = wizard.split('<select id="resolution">', 1)[1].split("</select>", 1)[0]
+    web_modes = re.findall(r'<option value="(\d+x\d+)"', select)
+    go = archive.read("launcher/cdsetup/update.go").decode()
+    go_list = go.split("var resolutions", 1)[1].split("}", 1)[0]
+    native_modes = re.findall(r'"(\d+x\d+)"', go_list)
+    if not game_modes or game_modes != native_modes or game_modes != web_modes:
+        raise ValueError("The game, native installer and Linux wizard resolution presets differ.")
 
 
 def check_local_files(archive):

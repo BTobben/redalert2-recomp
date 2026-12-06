@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -231,6 +232,13 @@ func activeScale(root string) string {
 	return scale
 }
 
+// Keep the game and both setup frontends in sync with src/runtime/resolutions.h.
+var resolutions = []string{
+	"", "auto", "800x600", "1024x768", "1200x800", "1280x720", "1280x800", "1366x768",
+	"1440x900", "1440x960", "1600x900", "1620x1080", "1680x1050", "1720x720", "1920x1080", "1920x1200",
+	"1920x1280", "2256x1504", "2560x1080", "2560x1440", "2560x1600", "2736x1824", "3440x1440", "3840x1600", "3840x2160",
+}
+
 type updateRequest struct {
 	Path, Resolution, Scale, Window string
 	hdRequest
@@ -243,9 +251,7 @@ func displayChanges(root string, q updateRequest) ([]change, error) {
 		return nil, errors.New("Invalid Windows capture preset")
 	}
 	if q.Resolution != "" || runtime.GOOS == "windows" {
-		switch q.Resolution {
-		case "", "auto", "800x600", "1280x720", "1920x1080", "2560x1080", "2560x1440", "3440x1440", "3840x2160":
-		default:
+		if !slices.Contains(resolutions, q.Resolution) {
 			return nil, errors.New("Unknown resolution")
 		}
 		game := filepath.Join(root, "game")

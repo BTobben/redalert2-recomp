@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "battleinfo.h"
+#include "battle_zoom.h"
 #include "input.h"
 #include "present.h"
 #include "hdvox.h"
@@ -55,22 +56,22 @@ static const char k_hlsl[] =
 "Texture2D t0 : register(t0);\n"
 "SamplerState s_lin : register(s0);\n"
 "SamplerState s_pt : register(s1);\n"
-"cbuffer C : register(b0) { float2 src; float2 dst; int mode; int p0; int p1; int p2; };\n"
+"cbuffer C : register(b0) { float2 src; float2 dst; int mode; int p0; int p1; int p2; float2 world; float2 cropPos; float2 cropSize; float2 p3; };\n"
 "struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
 "V vs(uint id : SV_VertexID) {\n"
 "  V o; float2 p = float2((id << 1) & 2, id & 2);\n"
 "  o.pos = float4(p * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = p; return o;\n"
 "}\n"
-"float3 sharp(float2 uv) {\n"                       /* sharp-bilinear */
-"  float2 scale = max(dst / src, 1.0);\n"
+"float3 sharp(float2 uv, float2 displayScale) {\n"                       /* sharp-bilinear */
+"  float2 scale = max(displayScale, 1.0);\n"
 "  float2 texel = uv * src, fl = floor(texel), c = frac(texel) - 0.5;\n"
 "  float2 range = 0.5 - 0.5 / scale;\n"
 "  float2 f = (c - clamp(c, -range, range)) * scale + 0.5;\n"
 "  return t0.Sample(s_lin, (fl + f) / src).rgb;\n"
 "}\n"
-"float3 crt(float2 uv, float2 px) {\n"
-"  float k = saturate((dst.y / src.y - 1.5) / 1.5);\n"  /* scanlines fade in from 1.5x to 3x (moire below) */
-"  float3 col = sharp(uv);\n"
+"float3 crt(float2 uv, float2 px, float2 displayScale) {\n"
+"  float k = saturate((displayScale.y - 1.5) / 1.5);\n"  /* scanlines fade in from 1.5x to 3x (moire below) */
+"  float3 col = sharp(uv, displayScale);\n"
 "  float d = frac(uv.y * src.y) - 0.5;\n"
 "  float beam = lerp(1.0, exp(-d * d * 8.0) * 1.6, k);\n"
 "  uint m = (uint)px.x % 3u;\n"
@@ -90,13 +91,25 @@ static const char k_hlsl[] =
 "float4 ps(V i) : SV_Target {\n"
 "  float3 c;\n"
 "  if (mode == 5) return float4(blur(i.uv), 1);\n"
-"  if (mode == 6) return t0.Sample(s_pt, i.uv);\n"    /* HD overlay: point, keep alpha */
-"  if (mode == 0) c = sharp(i.uv);\n"
-"  else if (mode == 1) c = t0.Sample(s_lin, i.uv).rgb;\n"
-"  else if (mode == 2) c = crt(i.uv, i.pos.xy);\n"
-"  else c = t0.Sample(s_pt, i.uv).rgb;\n"
+"  float2 uv = i.uv; float2 displayScale = dst / src;\n"
+"  if (uv.x < world.x && uv.y < world.y) {\n"
+"    float2 texelHalf = 0.5 / src;\n"
+"    uv = clamp(cropPos + uv * cropSize / world, cropPos + texelHalf, cropPos + cropSize - texelHalf);\n"
+"    displayScale *= world / cropSize;\n"
+"  }\n"
+"  if (mode == 6) return t0.Sample(s_pt, uv);\n"    /* HD overlay: point, keep alpha */
+"  if (mode == 0) c = sharp(uv, displayScale);\n"
+"  else if (mode == 1) c = t0.Sample(s_lin, uv).rgb;\n"
+"  else if (mode == 2) c = crt(uv, i.pos.xy, displayScale);\n"
+"  else c = t0.Sample(s_pt, uv).rgb;\n"
 "  return float4(saturate(c), 1);\n"
 "}\n";
+
+typedef struct {
+    float src[2], dst[2];
+    int mode, padding[3];
+    float world[2], crop_pos[2], crop_size[2], padding2[2];
+} present_constants;
 
 static struct {
     HWND hwnd;
@@ -150,6 +163,18 @@ static volatile LONG g_gw = 800, g_gh = 600;   /* the game's picture, last frame
 static RECT g_dst;                       /* where it is drawn in the client area */
 static int g_cut_at, g_cut_w;            /* a menu's black band left out, in game x (cut_menu_band) */
 static POINT ui_to_game(POINT p);        /* a point of the UI-scaled picture in game x, y (ui_compose) */
+#define SIDEBAR_W 168
+#define UI_BAR_H 32
+static volatile LONG g_ui_drawn = 1;      /* used by the drawing and pointer transforms */
+static volatile LONG zoom_percent = 150;
+#ifdef RA2_TARGET_GAME
+static battle_crop g_world_crop;          /* latest displayed crop, on the window thread */
+static int g_world_w, g_world_h, g_crop_percent;
+static POINT g_zoom_anchor = {-1, -1};
+static DECLSPEC_ALIGN(8) volatile LONG64 g_radar_crop, g_scroll_point;
+static void zoom_constants(present_constants *constants, int w, int h);
+#endif
+static void forward_mouse(UINT m, WPARAM w, int x, int y);
 static int g_fullscreen;
 static RECT g_windowed;                  /* the window's rect before fullscreen */
 static HWND g_capture_target;            /* the game window a held button went to */
@@ -267,7 +292,7 @@ static int d3d_init(HWND hw) {
     bl.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     ID3D11Device_CreateBlendState(d.dev, &bl, &d.blend);
     D3D11_BUFFER_DESC b = {0};
-    b.ByteWidth = 32;
+    b.ByteWidth = sizeof(present_constants);
     b.Usage = D3D11_USAGE_DEFAULT;
     b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     ID3D11Device_CreateBuffer(d.dev, &b, NULL, &d.cb);
@@ -333,9 +358,12 @@ static void draw(const uint32_t* frame, int gw, int gh,
     }
     RECT r = fit(cw, ch, gw, gh, g_mode == 4);
     g_dst = r;
-    struct { float src[2], dst[2]; int mode, p0, p1, p2; } c = {
+    present_constants c = {
         { (float)gw, (float)gh }, { (float)(r.right - r.left), (float)(r.bottom - r.top) },
-        g_mode == 4 ? 3 : g_mode, 0, 0, 0 };
+        g_mode == 4 ? 3 : g_mode };
+#ifdef RA2_TARGET_GAME
+    zoom_constants(&c, gw, gh);
+#endif
     ID3D11DeviceContext_UpdateSubresource(d.ctx, (ID3D11Resource*)d.cb, 0, NULL, &c, 0, 0);
     static const float black[4] = { 0, 0, 0, 1 };
     ID3D11DeviceContext_ClearRenderTargetView(d.ctx, d.rtv, black);
@@ -350,8 +378,8 @@ static void draw(const uint32_t* frame, int gw, int gh,
      * of the picture stretched over the whole client reads as a frame where
      * black reads as a hole. Drawn first; the picture goes on top. */
     if (g_bars && (r.left > 0 || r.top > 0)) {
-        struct { float src[2], dst[2]; int mode, p0, p1, p2; } cb = {
-            { (float)gw, (float)gh }, { (float)cw, (float)ch }, 5, 0, 0, 0 };
+        present_constants cb = {
+            { (float)gw, (float)gh }, { (float)cw, (float)ch }, 5 };
         D3D11_VIEWPORT full = { 0, 0, (float)cw, (float)ch, 0, 1 };
         ID3D11DeviceContext_UpdateSubresource(d.ctx, (ID3D11Resource*)d.cb, 0, NULL, &cb, 0, 0);
         ID3D11DeviceContext_RSSetViewports(d.ctx, 1, &full);
@@ -384,8 +412,8 @@ static void draw(const uint32_t* frame, int gw, int gh,
             ID3D11DeviceContext_UpdateSubresource(d.ctx, (ID3D11Resource*)d.ov_tex, 0, &box,
                                                   ov + (size_t)ody * ow + odx, ow * 4, 0);
         }
-        struct { float src[2], dst[2]; int mode, p0, p1, p2; } co = {
-            { (float)ow, (float)oh }, { (float)(r.right - r.left), (float)(r.bottom - r.top) }, 6, 0, 0, 0 };
+        present_constants co = c;
+        co.src[0] = (float)ow; co.src[1] = (float)oh; co.mode = 6;
         ID3D11DeviceContext_UpdateSubresource(d.ctx, (ID3D11Resource*)d.cb, 0, NULL, &co, 0, 0);
         ID3D11DeviceContext_PSSetShaderResources(d.ctx, 0, 1, &d.ov_srv);
         ID3D11DeviceContext_OMSetBlendState(d.ctx, d.blend, NULL, 0xFFFFFFFFu);
@@ -400,19 +428,130 @@ static void draw(const uint32_t* frame, int gw, int gh,
 /* A client point of this window in game coordinates, clamped to the picture:
  * in the letterbox bars the cursor sits on the picture's edge, which is where
  * the game's edge scrolling expects a player at the screen's edge. */
-static POINT to_game(int x, int y) {
+static POINT to_picture(int x, int y) {
     POINT p;
     int rw = g_dst.right - g_dst.left, rh = g_dst.bottom - g_dst.top;
     if (rw <= 0 || rh <= 0) { p.x = p.y = 0; return p; }
-    p.x = (LONG)((long long)(x - g_dst.left) * g_gw / rw);
-    p.y = (LONG)((long long)(y - g_dst.top) * g_gh / rh);
+    p.x = (LONG)((2LL * (x - g_dst.left) + 1) * g_gw / (2LL * rw));
+    p.y = (LONG)((2LL * (y - g_dst.top) + 1) * g_gh / (2LL * rh));
     if (p.x < 0) p.x = 0;
     if (p.y < 0) p.y = 0;
     if (p.x >= g_gw) p.x = g_gw - 1;
     if (p.y >= g_gh) p.y = g_gh - 1;
+    return p;
+}
+
+#ifdef RA2_TARGET_GAME
+/* The crop and last pointer are each published atomically to the simulation. */
+static LONG64 pack_zoom(int a, int b, int c, int e) {
+    return (LONG64)((uint64_t)(uint16_t)a | (uint64_t)(uint16_t)b << 16 |
+                    (uint64_t)(uint16_t)c << 32 | (uint64_t)(uint16_t)e << 48);
+}
+
+static void publish_zoom(volatile LONG64 *slot, LONG64 value) {
+    // The presenter is the sole writer; use the 64-bit CAS available on x86.
+    LONG64 previous = InterlockedCompareExchange64(slot, 0, 0);
+    InterlockedCompareExchange64(slot, value, previous);
+}
+
+void ra2_radar_viewport(int *center_x, int *center_y, int *width, int *height) {
+    uint64_t value = (uint64_t)InterlockedCompareExchange64(&g_radar_crop, 0, 0);
+    if (!value || host_menu_cursor()) return;
+    int w = (uint16_t)(value >> 32), h = (uint16_t)(value >> 48);
+    *center_x += (uint16_t)value + w / 2 - *width / 2;
+    *center_y += (uint16_t)(value >> 16) + h / 2 - *height / 2;
+    *width = w;
+    *height = h;
+}
+
+void ra2_edge_scroll_pointer(int *x, int *y) {
+    uint64_t value = (uint64_t)InterlockedCompareExchange64(&g_scroll_point, 0, 0);
+    if (!value || host_menu_cursor() || *x != (uint16_t)(value >> 32) || *y != (uint16_t)(value >> 48))
+        return;
+    *x = (uint16_t)value;
+    *y = (uint16_t)(value >> 16);
+}
+
+static int zoom_battle_active(void) {
+    return *(volatile uint8_t*)(uintptr_t)0xA40D0Bu != 0 && !g_cut_w && !host_menu_cursor();
+}
+
+static int in_world(POINT p) {
+    return p.x >= 0 && p.y >= 0 && p.x < g_world_w && p.y < g_world_h;
+}
+
+static int zoom_pointer(HWND window, POINT *result) {
+    POINT client;
+    if (!window || !GetCursorPos(&client) || !ScreenToClient(window, &client) ||
+        !PtInRect(&g_dst, client) || !zoom_battle_active()) return 0;
+    *result = to_picture(client.x, client.y);
+    return in_world(*result);
+}
+#endif
+
+static POINT to_game(int x, int y) {
+    POINT p = to_picture(x, y);
+#ifdef RA2_TARGET_GAME
+    LONG64 edge_point = 0;
+    if (g_crop_percent > 100 && zoom_battle_active() && in_world(p)) {
+        POINT raw = p;
+        p.x = g_world_crop.x + battle_map_pixel(p.x, g_world_w, g_world_crop.w);
+        p.y = g_world_crop.y + battle_map_pixel(p.y, g_world_h, g_world_crop.h);
+        edge_point = pack_zoom(raw.x, raw.y, p.x, p.y);
+    }
+    publish_zoom(&g_scroll_point, edge_point);
+#endif
     if (g_cut_w && p.x >= g_cut_at) p.x += g_cut_w;
     return ui_to_game(p);
 }
+
+#ifdef RA2_TARGET_GAME
+static void zoom_constants(present_constants *constants, int w, int h) {
+    int active = zoom_battle_active();
+    int world_w = active ? w - SIDEBAR_W * (int)g_ui_drawn : 0;
+    int world_h = active ? h - UI_BAR_H * (int)g_ui_drawn : 0;
+    if (world_w <= 0 || world_h <= 0) world_w = world_h = 0;
+
+    int percent = (int)zoom_percent;
+    int same_world = world_w == g_world_w && world_h == g_world_h;
+    if (!same_world || percent != g_crop_percent) {
+        battle_crop previous = same_world ? g_world_crop : (battle_crop){0, 0, world_w, world_h};
+        g_world_w = world_w;
+        g_world_h = world_h;
+        g_crop_percent = percent;
+        LONG64 radar = 0;
+        if (world_w) {
+            double fx = 0.5, fy = 0.5;
+            if (same_world && in_world(g_zoom_anchor)) {
+                fx = (g_zoom_anchor.x + 0.5) / world_w;
+                fy = (g_zoom_anchor.y + 0.5) / world_h;
+            }
+            double ax = previous.x + fx * previous.w, ay = previous.y + fy * previous.h;
+            g_world_crop = battle_zoom_crop(world_w, world_h, world_w, world_h, percent, ax, ay, fx, fy);
+            if (percent > 100)
+                radar = pack_zoom(g_world_crop.x, g_world_crop.y, g_world_crop.w, g_world_crop.h);
+        }
+        g_zoom_anchor = (POINT){-1, -1};
+        publish_zoom(&g_radar_crop, radar);
+        publish_zoom(&g_scroll_point, 0);
+        POINT client;
+        if (world_w && !g_capture_target && !GetCapture() && GetForegroundWindow() == d.hwnd &&
+            GetCursorPos(&client) && ScreenToClient(d.hwnd, &client) && PtInRect(&g_dst, client)) {
+            WPARAM buttons = ((GetKeyState(VK_SHIFT) < 0) ? MK_SHIFT : 0)
+                           | ((GetKeyState(VK_CONTROL) < 0) ? MK_CONTROL : 0);
+            forward_mouse(WM_MOUSEMOVE, buttons, client.x, client.y);
+        }
+    }
+    if (world_w && percent > 100) {
+        constants->world[0] = (float)world_w / w;
+        constants->world[1] = (float)world_h / h;
+        constants->crop_pos[0] = (float)g_world_crop.x / w;
+        constants->crop_pos[1] = (float)g_world_crop.y / h;
+        constants->crop_size[0] = (float)g_world_crop.w / w;
+        constants->crop_size[1] = (float)g_world_crop.h / h;
+    }
+}
+#endif
 
 /* The deepest visible game window at a game point, and the point in its client
  * coordinates. A static control passes its clicks to the dialog under it, as
@@ -487,7 +626,6 @@ done:
  * On a wider screen the band between them is black (issue 12). The presenter
  * leaves that band out, so the menu shows as 4:3 with bars like the main
  * menu, and a click right of the cut moves back across it. */
-#define SIDEBAR_W 168
 
 static BOOL CALLBACK find_dialog(HWND h, LPARAM found) {
     char cls[8] = "";
@@ -556,7 +694,6 @@ static int cut_menu_band(uint32_t* f, int w, int h, int s) {
 static volatile LONG g_ui_scale = 1;     /* the setting: 1, 2 or 3 */
 static volatile LONG g_ui_live = 1;      /* the scale the battle's sidebar was laid out with */
 static volatile LONG g_ui_live_h;        /* ... and the screen height it was laid out for */
-static volatile LONG g_ui_drawn = 1;     /* the scale of the last picture drawn (for to_game) */
 static uint32_t* g_ui_buf;
 
 static int ui_fits(int h, int s) { return s > 1 && h / s >= UI_MIN_H; }
@@ -568,7 +705,6 @@ static int ui_fits(int h, int s) { return s > 1 && h / s >= UI_MIN_H; }
  * bar s times larger in the room that frees. The scale is the battle's where
  * its sidebar was laid out at this height, else the setting's: Yuri's Revenge
  * sets the view after the sidebar, Red Alert 2 once at start, before it. */
-#define UI_BAR_H 32
 static volatile LONG g_ui_view_logged;
 
 static int ui_setting(void) {
@@ -711,7 +847,13 @@ static void forward_key(UINT m, WPARAM w, LPARAM l) {
         t = host_game_focus();
     else if (GetGUIThreadInfo(GetWindowThreadProcessId(g_input_hwnd, NULL), &gti) && gti.hwndFocus)
         t = gti.hwndFocus;
-    if (t) PostMessageA(t, m, w, l);
+    if (t) {
+#ifdef RA2_TARGET_GAME
+        if (m == WM_MOUSEWHEEL) input_post_mouse(t, m, w, l);
+        else
+#endif
+            PostMessageA(t, m, w, l);
+    }
     if (g_selftest && (m == WM_KEYDOWN || m == WM_KEYUP))
         fprintf(stderr, "[input] key %s 0x%X posted to the game (%p)\n", m == WM_KEYDOWN ? "down" : "up",
                 (unsigned)w, (void*)t);
@@ -819,9 +961,12 @@ static void set_fullscreen(HWND hw, int on) {
  * Kept in ra2.ini beside ra2.exe: [present] scale, bars, fullscreen and the
  * window's rect. The game's own settings stay in its RA2MD.INI. */
 static char g_ini[MAX_PATH];
-static volatile LONG zoom_percent = 150;
 static void set_zoom(int percent) {
-    if (percent >= 100 && percent <= 200) InterlockedExchange(&zoom_percent, percent);
+    if (percent < 100 || percent > 200 || percent == zoom_percent) return;
+#ifdef RA2_TARGET_GAME
+    if (!zoom_pointer(g_present_hwnd, &g_zoom_anchor)) g_zoom_anchor = (POINT){-1, -1};
+#endif
+    InterlockedExchange(&zoom_percent, percent);
 }
 
 static void settings_path(void) {
@@ -898,8 +1043,10 @@ uint32_t ra2_zoom_size(uint32_t w, uint32_t h) {
         *OPT_W = w;
         *OPT_H = h;
     }
-#endif
+    return w << 16 | h;
+#else
     return battlefield_size(w, h, zoom_percent);
+#endif
 }
 
 static void request_game_resolution(int w, int h) {
@@ -1206,13 +1353,8 @@ static int presenter_key_bound(int vk) {
 static int battlefield_wheel(HWND window, WPARAM flags, LPARAM screen_point) {
     static int remainder;
     POINT point = {GET_X_LPARAM(screen_point), GET_Y_LPARAM(screen_point)};
-    int ui_scale = (int)g_ui_drawn;
-    int view_w = g_gw - SIDEBAR_W * ui_scale, view_h = g_gh - UI_BAR_H * ui_scale;
-    int drawn_w = g_dst.right - g_dst.left, drawn_h = g_dst.bottom - g_dst.top;
-    if (!window || view_w <= 0 || view_h <= 0 || g_cut_w || host_menu_cursor() ||
-        !ScreenToClient(window, &point) || !PtInRect(&g_dst, point) ||
-        (long long)(point.x - g_dst.left) * g_gw >= (long long)view_w * drawn_w ||
-        (long long)(point.y - g_dst.top) * g_gh >= (long long)view_h * drawn_h) {
+    if (!window || !zoom_battle_active() || !ScreenToClient(window, &point) ||
+        !PtInRect(&g_dst, point) || !in_world(to_picture(point.x, point.y))) {
         remainder = 0;
         return 0;
     }
@@ -1224,6 +1366,7 @@ static int battlefield_wheel(HWND window, WPARAM flags, LPARAM screen_point) {
     if (zoom > 200) zoom = 200;
     if (zoom != previous) {
         set_zoom(zoom);
+        g_zoom_anchor = to_picture(point.x, point.y);
         settings_save(window);
     }
     return 1;
@@ -1292,6 +1435,11 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
         forward_mouse(m == WM_LBUTTONDBLCLK ? WM_LBUTTONDOWN : m == WM_RBUTTONDBLCLK ? WM_RBUTTONDOWN : m,
                       w, GET_X_LPARAM(l), GET_Y_LPARAM(l));
         return 0;
+#ifdef RA2_TARGET_GAME
+    case WM_REAL_MOUSE + (WM_MOUSEWHEEL - WM_MOUSEFIRST):
+        m = WM_MOUSEWHEEL;
+        /* fall through */
+#endif
     case WM_MOUSEWHEEL:
 #ifdef RA2_TARGET_GAME
         if (battlefield_wheel(hw, w, l)) return 0;

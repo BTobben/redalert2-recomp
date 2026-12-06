@@ -1,3 +1,5 @@
+#include "../runtime/battle_zoom.h"
+
 /* Included in the Linux copy of screen.c. SDL and the OpenGL context stay
  * on the thread that owns the window. Only one thread runs the guest entry. */
 extern int ra2_mach_try_enter(void);
@@ -29,16 +31,10 @@ static int zoom_inside(SDL_Rect area, int x, int y) {
     return x >= area.x && y >= area.y && x < area.x + area.w && y < area.y + area.h;
 }
 
-static int axis_map(int p, int source, int dest) {
-    return (2 * p + 1) * dest / (2 * source);
-}
-
 static SDL_Rect zoom_crop(SDL_Rect world, SDL_Rect view, double percent,
                           double ax, double ay, double fx, double fy) {
-    int w = SDL_clamp((int)(view.w * 100.0 / percent + 0.5), 1, world.w);
-    int h = SDL_clamp((int)(view.h * 100.0 / percent + 0.5), 1, world.h);
-    return (SDL_Rect){SDL_clamp((int)(ax - fx * w + 0.5), 0, world.w - w),
-                      SDL_clamp((int)(ay - fy * h + 0.5), 0, world.h - h), w, h};
+    battle_crop crop = battle_zoom_crop(world.w, world.h, view.w, view.h, percent, ax, ay, fx, fy);
+    return (SDL_Rect){crop.x, crop.y, crop.w, crop.h};
 }
 
 static void zoom_update(int active, int w, int h) {
@@ -117,16 +113,16 @@ static void zoom_to_game(int *x, int *y) {
     if (zoom_transformed(layout) && ra2_battle_view_visible()) {
         SDL_Rect world = layout.world, view = layout.view, source = layout.source;
         if (*x >= view.w) {
-            *x = world.w + axis_map(*x - view.w, world.w + 168 - view.w, 168);
-            *y = axis_map(*y, world.h + 32, layout.sidebar_h);
+            *x = world.w + battle_map_pixel(*x - view.w, world.w + 168 - view.w, 168);
+            *y = battle_map_pixel(*y, world.h + 32, layout.sidebar_h);
         } else if (*y >= view.h) {
-            int strip = bar_source_width(layout), end = axis_map(strip - 32, strip, view.w);
-            *x = *x >= end ? world.w - 32 + axis_map(*x - end, view.w - end, 32)
-                           : axis_map(*x, end, strip - 32);
-            *y = world.h + axis_map(*y - view.h, world.h + 32 - view.h, 32);
+            int strip = bar_source_width(layout), end = battle_map_pixel(strip - 32, strip, view.w);
+            *x = *x >= end ? world.w - 32 + battle_map_pixel(*x - end, view.w - end, 32)
+                           : battle_map_pixel(*x, end, strip - 32);
+            *y = world.h + battle_map_pixel(*y - view.h, world.h + 32 - view.h, 32);
         } else {
-            *x = source.x + axis_map(*x, view.w, source.w);
-            *y = source.y + axis_map(*y, view.h, source.h);
+            *x = source.x + battle_map_pixel(*x, view.w, source.w);
+            *y = source.y + battle_map_pixel(*y, view.h, source.h);
         }
     }
     zoom_game_x = *x;
@@ -139,16 +135,16 @@ static void zoom_from_game(int *x, int *y) {
     if (!zoom_transformed(layout) || !ra2_battle_view_visible()) return;
     SDL_Rect world = layout.world, view = layout.view, source = layout.source;
     if (*x >= world.w) {
-        *x = view.w + axis_map(*x - world.w, 168, world.w + 168 - view.w);
-        *y = SDL_clamp(axis_map(*y, layout.sidebar_h, world.h + 32), 0, world.h + 31);
+        *x = view.w + battle_map_pixel(*x - world.w, 168, world.w + 168 - view.w);
+        *y = SDL_clamp(battle_map_pixel(*y, layout.sidebar_h, world.h + 32), 0, world.h + 31);
     } else if (*y >= world.h) {
-        int strip = bar_source_width(layout), end = axis_map(strip - 32, strip, view.w);
-        *x = *x >= world.w - 32 ? end + axis_map(*x - world.w + 32, 32, view.w - end)
-                               : SDL_clamp(axis_map(*x, strip - 32, end), 0, end - 1);
-        *y = view.h + axis_map(*y - world.h, 32, world.h + 32 - view.h);
+        int strip = bar_source_width(layout), end = battle_map_pixel(strip - 32, strip, view.w);
+        *x = *x >= world.w - 32 ? end + battle_map_pixel(*x - world.w + 32, 32, view.w - end)
+                               : SDL_clamp(battle_map_pixel(*x, strip - 32, end), 0, end - 1);
+        *y = view.h + battle_map_pixel(*y - world.h, 32, world.h + 32 - view.h);
     } else {
-        *x = SDL_clamp(axis_map(*x - source.x, source.w, view.w), 0, view.w - 1);
-        *y = SDL_clamp(axis_map(*y - source.y, source.h, view.h), 0, view.h - 1);
+        *x = SDL_clamp(battle_map_pixel(*x - source.x, source.w, view.w), 0, view.w - 1);
+        *y = SDL_clamp(battle_map_pixel(*y - source.y, source.h, view.h), 0, view.h - 1);
     }
 }
 

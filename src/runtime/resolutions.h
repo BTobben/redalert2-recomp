@@ -16,14 +16,13 @@
 #endif
 #define RA2_OPT_H_VA (RA2_OPT_W_VA + 4)
 
-/* 21:9 too (1720x720, 2560x1080, 3440x1440, 3840x1600): an ultrawide screen at
- * its own size, not a 16:9 game with bars. 1720x720 is half of 3440x1440, so it
- * scales by a whole 2x there and is small enough for HD vehicles. Nothing wider
- * than the presenter's 4096x2160 frame, so no 5120x2160 or 32:9. 16:10 as
- * well (1680x1050, 2560x1600), most Macs' shape. */
-static const int k_res[][2] = { { 800, 600 }, { 1024, 768 }, { 1280, 720 }, { 1366, 768 }, { 1600, 900 },
-                                { 1680, 1050 }, { 1720, 720 }, { 1920, 1080 }, { 2560, 1080 }, { 2560, 1440 },
-                                { 2560, 1600 }, { 3440, 1440 }, { 3840, 1600 }, { 3840, 2160 } };
+/* 4:3, 16:9, 16:10, 3:2 and ultrawide presets within the 4096x2160 frame. */
+static const int k_res[][2] = { { 800, 600 }, { 1024, 768 }, { 1200, 800 }, { 1280, 720 },
+                                { 1280, 800 }, { 1366, 768 }, { 1440, 900 }, { 1440, 960 },
+                                { 1600, 900 }, { 1620, 1080 }, { 1680, 1050 }, { 1720, 720 },
+                                { 1920, 1080 }, { 1920, 1200 }, { 1920, 1280 }, { 2256, 1504 },
+                                { 2560, 1080 }, { 2560, 1440 }, { 2560, 1600 }, { 2736, 1824 },
+                                { 3440, 1440 }, { 3840, 1600 }, { 3840, 2160 } };
 /* The battlefield uses the engine's own logical viewport. Its input, radar,
  * scrolling and HUD therefore all follow the same scale. Retain the aspect
  * ratio and at least the original 640x480 battlefield when the base mode permits. */

@@ -180,9 +180,14 @@ func (v *winWizard) createControls() error {
 				inset := uintptr(v.px(6))
 				ctrl.send(0xd3, 3, inset|(inset<<16)) // EM_SETMARGINS
 			}
-			if def.id == progressControl {
+			// The themed checkbox/radio renderer uses system label colours over our
+			// custom background. Classic controls honour WM_CTLCOLORSTATIC.
+			isToggle := def.id == modeInstall || def.id == modeUpdate || def.id == hdTerrain || def.id == hdMenu
+			if isToggle || def.id == progressControl {
 				setTheme := syscall.NewLazyDLL("uxtheme.dll").NewProc("SetWindowTheme")
 				setTheme.Call(handle, uintptr(unsafe.Pointer(wide(""))), uintptr(unsafe.Pointer(wide(""))))
+			}
+			if def.id == progressControl {
 				ctrl.send(0x409, 0, uintptr(setupCopper)) // PBM_SETBARCOLOR
 				ctrl.send(0x2001, 0, uintptr(setupField)) // PBM_SETBKCOLOR
 			}
@@ -205,9 +210,15 @@ func (v *winWizard) createControls() error {
 			v.controls[location].addOption(path)
 		}
 	}
-	v.controls[location].set(preferred)
+	v.setLocationText(preferred)
 	v.localize()
 	return nil
+}
+
+func (v *winWizard) setLocationText(path string) {
+	c := v.controls[location]
+	c.set(path)
+	c.send(0x142, 0, 0) // CB_SETEDITSEL: leave detected and browsed paths unselected
 }
 
 func (v *winWizard) fill(id uintptr, options []string) {
@@ -223,7 +234,6 @@ func (v *winWizard) fill(id uintptr, options []string) {
 	c.send(cbSetCurSel, selected, 0)
 }
 
-var resolutions = []string{"", "auto", "800x600", "1280x720", "1920x1080", "2560x1080", "2560x1440", "3440x1440", "3840x2160"}
 var filters = []string{"", "sharp", "smooth", "nearest", "integer", "crt"}
 var windowModes = []string{"", "0", "1"}
 var methods = []string{"auto", "cpu", "learned", "vulkan", "off"}
@@ -466,7 +476,7 @@ func (v *winWizard) locationStatus() string {
 func (v *winWizard) selectUpdateFolder(path string) {
 	v.updating = true
 	v.layout()
-	v.controls[location].set(path)
+	v.setLocationText(path)
 	v.observeLocation(time.Now(), true)
 }
 

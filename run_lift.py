@@ -735,9 +735,9 @@ def shell_mode_patches():
     patches[0x0065BFA5] = '{ ' + size + 'ecx = size & 65535; }'
     patches[0x0065BFC7] = '{ ' + size + 'ecx = size >> 16; edx = size & 65535; }'
     # ScrollClass uses the physical screen edge to start panning. A tactical
-    # click still uses the inverse of the presenter's Linux battlefield crop.
+    # click still uses the inverse of the presenter's battlefield crop.
     patches[0x00669EE8] = (
-        '\n#if defined(__linux__) && !defined(__EMSCRIPTEN__)\n'
+        '\n#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n'
         '{ extern void ra2_edge_scroll_pointer(int *, int *); '
         'int x = (int32_t)ebx + (int32_t)eax, y = (int32_t)esi + (int32_t)ecx; '
         'ra2_edge_scroll_pointer(&x, &y); ebx = (uint32_t)x - eax; esi = (uint32_t)y - ecx; }\n'
@@ -746,7 +746,7 @@ def shell_mode_patches():
     # Keep the tactical viewport globals shared by rendering and input intact.
     patches[0x0063328E] = (
         'int radar_width = (int32_t)MEM32(0x839638), radar_height = (int32_t)MEM32(0x83963C);\n'
-        '#if defined(__linux__) && !defined(__EMSCRIPTEN__)\n'
+        '#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n'
         '{ extern void ra2_radar_viewport(int *, int *, int *, int *); '
         'int x = (int32_t)MEM32(esp + 0x24), y = (int32_t)MEM32(esp + 0x28); '
         'ra2_radar_viewport(&x, &y, &radar_width, &radar_height); '

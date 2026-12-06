@@ -332,10 +332,11 @@ cap. `RA2_MOTION_TRACE=1` reports drawing calls, captured source pictures and
 motion-inferred frames separately. A high draw rate can include repeated
 pictures, and the monitor refresh rate still limits what you can see.
 
-In native Linux Red Alert 2, turn the wheel over the battlefield or use
-`+` / `-` (the number pad works too) to change the tactical zoom from 100% to
-200%. The presenter keeps the point under the cursor in place and eases between
-steps over 120 ms. Near a map edge the crop stops at the available image.
+In Red Alert 2 on Windows and native Linux, turn the wheel over the battlefield
+to zoom from 100% to 200%. On Windows, Ctrl + plus/minus also zooms. On Linux,
+use plus/minus, including the number pad. The map zooms under the cursor and
+the sidebar and command bar stay at the same size. Near a map edge the crop
+stops at the available image. Linux eases between steps over 120 ms.
 The guest resolution stays fixed. Above a 1080-line game mode, the Linux host
 lays out the sidebar at 1080 lines and scales the sidebar and command bar to the
 display. Clicks and drag selection use the coordinates of the visible map and HUD.
@@ -343,8 +344,9 @@ Under **Customize Keyboard → Interface**, select **Zoom In** or **Zoom Out**
 to rebind the map zoom keys. Escape cancels a binding change. With menus open, the wheel
 navigates lists and drop-downs.
 
-Smooth scaling averages multiple samples from local HD sprites and vehicles
-at the original pixel density. The installer prepares PCX images and indexed SHP
+Smooth scaling on Linux averages multiple samples from local HD sprites and vehicles
+at the original pixel density. Windows can use this sampling when the selected
+resolution is too large for the 2× overlay. The installer prepares PCX images and indexed SHP
 sprites from the user's local game. The CPU artwork filter uses a two-times
 contour pass. PCX images retain their source alpha and indexed SHP frames keep
 transparent and team-color regions in their original palette ranges.

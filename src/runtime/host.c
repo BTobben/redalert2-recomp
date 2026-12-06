@@ -11,6 +11,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <windowsx.h>
 #include <mmsystem.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -111,7 +112,7 @@ static void shim_MessageBoxA(void) {
  * on the game's thread refuses that activation, and remembers where the game
  * asked for the focus: that is where the presenter sends keys
  * (host_game_focus). */
-static HHOOK g_cbt;
+static HHOOK g_cbt, g_mouse_hook;
 static volatile HWND g_game_focus;
 
 static LRESULT CALLBACK cbt_hook(int code, WPARAM w, LPARAM l) {
@@ -127,15 +128,27 @@ static LRESULT CALLBACK cbt_hook(int code, WPARAM w, LPARAM l) {
  * release. On the game's thread, a mouse message nobody in the host posted
  * (input_post_mouse) is the real mouse: it is dropped here and handed to the
  * presenter at its screen point, which forwards it like any other. */
-static LRESULT CALLBACK wine_mouse_hook(int code, WPARAM w, LPARAM l) {
+HCURSOR host_menu_cursor(void);
+
+static LRESULT CALLBACK presenter_mouse_hook(int code, WPARAM w, LPARAM l) {
+    if (code != HC_ACTION) return CallNextHookEx(NULL, code, w, l);
     MSG* m = (MSG*)l;
-    if (code == HC_ACTION && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST &&
-        m->message != WM_MOUSEWHEEL) {
+    int wheel = m->message == WM_MOUSEWHEEL;
+    int relay_wheel = 0;
+#ifdef RA2_TARGET_GAME
+    relay_wheel = wheel && !host_menu_cursor();
+#endif
+    if (relay_wheel || (g_cbt && !wheel && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST)) {
         if (w == PM_REMOVE && !input_posted_mouse(m->hwnd, m->message, m->lParam)) {
-            present_real_mouse(m->message, m->wParam, m->pt);
+            POINT point = m->pt;
+            if (wheel) {
+                point.x = GET_X_LPARAM(m->lParam);
+                point.y = GET_Y_LPARAM(m->lParam);
+            }
+            present_real_mouse(m->message, m->wParam, point);
             m->message = WM_NULL;
         } else if (w != PM_REMOVE && !input_posted_mouse_peek(m->hwnd, m->message, m->lParam)) {
-            m->message = WM_NULL;                  /* a peek at it sees nothing either */
+            m->message = WM_NULL;
         }
     }
     return CallNextHookEx(NULL, code, w, l);
@@ -177,11 +190,19 @@ static void shim_SetActiveWindow(void) {
 
 static void shim_CreateWindowExA(void) {
     uint32_t style = ARG(3);
-    if (!g_cbt && !g_headless && !g_classic && under_wine()) {
-        g_cbt = SetWindowsHookExA(WH_CBT, cbt_hook, NULL, GetCurrentThreadId());
-        SetWindowsHookExA(WH_GETMESSAGE, wine_mouse_hook, NULL, GetCurrentThreadId());
-        fprintf(stderr, "[headless] under Wine: game windows are never activated (CBT hook %s)\n",
-                g_cbt ? "on" : "FAILED");
+    if (!g_headless && !g_classic) {
+        if (!g_cbt && under_wine()) {
+            g_cbt = SetWindowsHookExA(WH_CBT, cbt_hook, NULL, GetCurrentThreadId());
+            fprintf(stderr, "[headless] under Wine: game windows are never activated (CBT hook %s)\n",
+                    g_cbt ? "on" : "FAILED");
+        }
+        // The guest can retain mouse focus or capture during a battle.
+#ifdef RA2_TARGET_GAME
+        if (!g_mouse_hook)
+#else
+        if (g_cbt && !g_mouse_hook)
+#endif
+            g_mouse_hook = SetWindowsHookExA(WH_GETMESSAGE, presenter_mouse_hook, NULL, GetCurrentThreadId());
     }
     HWND parent = (HWND)(uintptr_t)ARG(8);
     int top = !parent || !(style & WS_CHILD);
@@ -1038,9 +1059,9 @@ int host_frame_hd(uint32_t* out, int maxw, int maxh, int* pw, int* ph) {
 }
 
 /* The 1x frame into `base` (BGRX, w x h) and the HD layer into `ov` (BGRA,
- * 2w x 2h), for a presenter that scales the base itself (present.c), so the
+ * up to 3w x 3h), for a presenter that scales the base itself (present.c), so the
  * CPU no longer upscales the whole frame. *dx..*dh get the 2x sub-rect of ov
- * that changed since last call (upload only that). Returns 1 with an overlay,
+ * that changed since last call (upload only that). Returns the overlay scale,
  * 0 for 1x only (HD off), -1 when the primary is locked. */
 int host_frame_overlay(uint32_t* base, uint32_t* ov, int maxw, int maxh, int* pw, int* ph,
                        int* dx, int* dy, int* dw, int* dh) {
@@ -1050,8 +1071,11 @@ int host_frame_overlay(uint32_t* base, uint32_t* ov, int maxw, int maxh, int* pw
     EnterCriticalSection(&g_snap_lock);
     if (!snapshot(&w, &h, &bpp, &pitch)) { LeaveCriticalSection(&g_snap_lock); return -1; }
     int N = ra2_vox_scale();                   /* 2 or 3; the Nx frame must fit maxw x maxh */
-    if (N * w > maxw || N * h > maxh) N = 2;
-    int ok = bpp == 16 && N * w <= maxw && N * h <= maxh;
+    /* Keep the selected voxel renderer even if the overlay must be smaller.
+     * Its 2x and native-density paths fit larger modes without dropping art. */
+    int single_sample = 0;
+    if (N * w > maxw || N * h > maxh) single_sample = 2 * w > maxw || 2 * h > maxh ? 2 : 3;
+    int ok = bpp == 16 && w <= maxw && h <= maxh;
     if (ok) {
         for (int y = 0; y < h; y++) {
             const uint16_t* src = (const uint16_t*)(g_snap + (size_t)y * pitch);
@@ -1062,7 +1086,7 @@ int host_frame_overlay(uint32_t* base, uint32_t* ov, int maxw, int maxh, int* pw
                 row[x] = (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
             }
         }
-        N = hdart_overlay(g_snap, pitch, w, h, ov, N, 0, dx, dy, dw, dh); /* display scale: Nx, or 1 if AA */
+        N = hdart_overlay(g_snap, pitch, w, h, ov, N, single_sample, dx, dy, dw, dh);
     }
     LeaveCriticalSection(&g_snap_lock);
     *pw = w;

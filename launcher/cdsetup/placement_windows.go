@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -108,6 +109,19 @@ func installLinks(source, root string, desktop, menu bool) error {
 	if !desktop && !menu {
 		return nil
 	}
-	_, err := windowsLinks(source, root, desktop, menu)
+	icon, err := content.ReadFile("ui/favicon.ico")
+	if err != nil {
+		return err
+	}
+	c, err := readChange(root, "recomp.ico")
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(c.before, icon) {
+		if err = replaceFile(c.path, icon, c.mode); err != nil {
+			return err
+		}
+	}
+	_, err = windowsLinks(source, root, desktop, menu)
 	return err
 }
