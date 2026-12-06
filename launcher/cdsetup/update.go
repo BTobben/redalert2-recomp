@@ -333,6 +333,18 @@ func (a *installer) updateAPI(w http.ResponseWriter, r *http.Request, action str
 	replyAction(w, status, result, err)
 }
 
+type updateLocationInfo struct {
+	path     string
+	playable bool
+	count    int
+	conflict error
+}
+
+func (a *installer) updateLocation(root string) updateLocationInfo {
+	plan, conflict := sourceChanges(a.root, root)
+	return updateLocationInfo{path: root, playable: regularFile(hostPath(root)), count: len(plan), conflict: conflict}
+}
+
 func (a *installer) update(q updateRequest, action string) (any, int, error) {
 	root, err := selectedRoot(q.Path)
 	if err != nil {
@@ -344,8 +356,8 @@ func (a *installer) update(q updateRequest, action string) (any, int, error) {
 		return nil, 0, setupError{409, "Wacht tot de huidige actie is afgerond."}
 	}
 	if action == "api/location" {
-		plan, issue := sourceChanges(a.root, root)
-		result := map[string]any{"path": root, "playable": regularFile(hostPath(root)), "count": len(plan), "yuri": regularFile(filepath.Join(root, "game", "gamemd.exe")) && regularFile(filepath.Join(root, "game", "ra2md.mix"))}
+		location := a.updateLocation(root)
+		result := map[string]any{"path": location.path, "playable": location.playable, "count": location.count, "yuri": regularFile(filepath.Join(root, "game", "gamemd.exe")) && regularFile(filepath.Join(root, "game", "ra2md.mix"))}
 		result["scale"] = activeScale(root)
 		if runtime.GOOS == "windows" {
 			result["windowsHost"] = hostPath(root)
@@ -360,8 +372,8 @@ func (a *installer) update(q updateRequest, action string) (any, int, error) {
 		if options != nil {
 			result["placement"] = options
 		}
-		if issue != nil {
-			result["conflict"] = issue.Error()
+		if location.conflict != nil {
+			result["conflict"] = location.conflict.Error()
 		}
 		return result, http.StatusOK, nil
 	}

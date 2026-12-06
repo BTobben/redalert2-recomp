@@ -32,7 +32,7 @@ Windows Setup opent een eigen venster. Op Linux opent de wizard lokaal in je bro
 Je kunt rechtstreeks bijwerken vanaf de originele Recomp v0.1.4 of een eerdere releasekandidaat van deze fork. De bestaande installatie van Red Alert 2 levert de spelbestanden. Op Linux bouwt Setup de 64-bit versie en neemt het de vorige beeldinstellingen over als de 64-bit versie nog geen instellingenbestand heeft.
 
 1. Sluit Red Alert 2 en pak de nieuwe ZIP uit in een eigen map. Start daar de updater.
-2. Kies **Updaten**. Selecteer de **bestaande Recomp-map** die `run_lift.py` en `game/` bevat en klik op **Locatie controleren**. Kies een andere map via **Bladeren** op Windows of **Geavanceerde instellingen → Andere map kiezen** op Linux.
+2. Kies **Updaten**. Selecteer de **bestaande Recomp-map** die `run_lift.py` en `game/` bevat. Windows controleert de gevonden of gekozen map automatisch. Op Linux klik je op **Locatie controleren**.
 3. Klik bij de gevonden installatie op **Updaten**. De updater controleert de bronbestanden, maakt een back-up van de bestanden die hij vervangt en bouwt Recomp in de bestaande map. Saves en persoonlijke spelinstellingen blijven in die map staan.
 4. Wacht tot de build is afgerond en start het spel vanuit je bestaande installatie. Op Windows staat het back-uppad in het bouwlog. Op Linux vind je het onder **Geavanceerde instellingen → Back-upmap**.
 

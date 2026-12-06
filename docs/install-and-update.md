@@ -32,7 +32,7 @@ Windows Setup opens its own window. On Linux, keep the local setup page open in 
 You can update directly from upstream Recomp v0.1.4 or from a fork release candidate. An existing base Red Alert 2 installation supplies the game data, so you can keep the CDs aside. On Linux, setup builds the 64-bit host and carries over the previous host’s display settings if the new host has no settings file.
 
 1. Close Red Alert 2, extract the new ZIP into a separate folder and open the updater from that folder.
-2. Choose **Update**. Select the **existing Recomp folder** containing `run_lift.py` and `game/`. Use **Check folder** to verify it. Use **Browse** on Windows or **Advanced settings → Choose another folder** on Linux to select a different folder.
+2. Choose **Update**. Select the **existing Recomp folder** containing `run_lift.py` and `game/`. On Windows, Setup automatically checks the detected or selected folder. On Linux, select **Check folder**.
 3. Select **Update**. The updater checks the source files, backs up the files it replaces and rebuilds Recomp in the existing folder. Your saves and personal settings stay in that folder.
 4. Wait for the build to finish and start the game from your existing installation. The Windows build log lists the backup path. On Linux, open **Advanced settings → Backup folder**.
 

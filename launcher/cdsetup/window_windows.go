@@ -140,7 +140,8 @@ func runWindowsWizard(a *installer) error {
 	syscall.NewLazyDLL("comctl32.dll").NewProc("InitCommonControlsEx").Call(uintptr(unsafe.Pointer(&common)))
 	language, _, _ := kernel32.NewProc("GetUserDefaultUILanguage").Call()
 	view := &winWizard{installer: a, instance: instance, font: font, headingFont: heading, dpi: int(dpi), theme: theme,
-		dutch: language&0x3ff == 0x13, controls: map[uintptr]winControl{}, complete: make(chan func(), 1)}
+		dutch: language&0x3ff == 0x13, controls: map[uintptr]winControl{}, complete: make(chan func(), 1),
+		locationResults: make(chan locationResult, 1)}
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
 	icon, _, _ := user32.NewProc("LoadIconW").Call(instance, 101)
 	class := winClass{
@@ -251,8 +252,19 @@ func (v *winWizard) windowProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		return 0
 	case 0x0111: // WM_COMMAND
 		id, notification := wParam&0xffff, (wParam>>16)&0xffff
-		if lParam != 0 && (notification == 0 || (id == languageControl && notification == 1) ||
-			(id == location && (notification == 1 || notification == 5))) {
+		if lParam == 0 {
+			return 0
+		}
+		if id == location {
+			switch notification {
+			case 1, 9: // CBN_SELCHANGE, CBN_SELENDOK
+				v.locationSelected = true
+			case 5: // CBN_EDITCHANGE
+				v.refresh()
+			}
+			return 0
+		}
+		if notification == 0 || id == languageControl && notification == 1 {
 			v.command(id)
 		}
 		return 0

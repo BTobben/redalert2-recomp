@@ -33,7 +33,6 @@ const (
 	locationLabel
 	location
 	chooseLocation
-	checkLocation
 	resolutionLabel
 	resolutionControl
 	filterLabel
@@ -70,7 +69,11 @@ type winWizard struct {
 	dutch, updating, pending, captured  bool
 	complete                            chan func()
 	controls                            map[uintptr]winControl
-	verified                            map[string]any
+	verified                            updateLocationInfo
+	locationInput                       string
+	locationDue                         time.Time
+	locationChecking, locationSelected  bool
+	locationResults                     chan locationResult
 	lastStatus, lastLog                 string
 	message                             string
 	lastJob                             int64
@@ -105,7 +108,6 @@ var wizardControls = []controlDef{
 	{locationLabel, "STATIC", "Existing Recomp folder", "Bestaande Recomp-map", 0, 0},
 	{location, "COMBOBOX", "", "", wsTabStop | wsVScroll | 2 | 0x40, 0},
 	{chooseLocation, "BUTTON", "Browse…", "Bladeren…", wsTabStop, 0},
-	{checkLocation, "BUTTON", "Check folder", "Map controleren", wsTabStop, 0},
 	{resolutionLabel, "STATIC", "Battlefield resolution", "Slagveldresolutie", 0, 0},
 	{resolutionControl, "COMBOBOX", "", "", wsTabStop | wsVScroll | 3, 0},
 	{filterLabel, "STATIC", "Image filter", "Beeldfilter", 0, 0},
@@ -189,12 +191,17 @@ func (v *winWizard) createControls() error {
 		v.controls[languageControl].send(cbSetCurSel, 1, 0)
 	}
 	state := v.installer.snapshotState()
-	for _, path := range state.Candidates {
-		v.controls[location].addOption(path)
-	}
 	preferred := state.Preferred
 	if preferred == "" && len(state.Candidates) > 0 {
 		preferred = state.Candidates[0]
+	}
+	if preferred != "" {
+		v.controls[location].addOption(preferred)
+	}
+	for _, path := range state.Candidates {
+		if !strings.EqualFold(path, preferred) {
+			v.controls[location].addOption(path)
+		}
 	}
 	v.controls[location].set(preferred)
 	v.localize()
@@ -261,27 +268,23 @@ func (v *winWizard) layout() {
 	v.move(modeInstall, left, 58, 124, 24)
 	v.move(modeUpdate, left+140, 58, 124, 24)
 	v.move(introControl, left, 86, row, 19)
-	for i, line := range [][4]uintptr{{alliedLabel, alliedPath, alliedFolder, alliedImage}, {sovietLabel, sovietPath, sovietFolder, sovietImage}, {patchLabel, patchPath, 0, patchBrowse}, {locationLabel, location, chooseLocation, checkLocation}} {
+	for i, line := range [][4]uintptr{{alliedLabel, alliedPath, alliedFolder, alliedImage}, {sovietLabel, sovietPath, sovietFolder, sovietImage}, {patchLabel, patchPath, 0, patchBrowse}} {
 		y := 119 + i*44
-		if i == 3 {
-			y = 121
-		}
 		v.move(line[0], left, y, row, 16)
-		editHeight := 22
-		if i == 3 {
-			editHeight = 190
-		}
 		two := line[2] != 0
 		fieldWidth := row - 132
 		if two {
 			fieldWidth -= 112
 		}
-		v.move(line[1], left, y+17, fieldWidth, editHeight)
+		v.move(line[1], left, y+17, fieldWidth, 22)
 		if two {
 			v.move(line[2], right-236, y+17, 104, 24)
 		}
 		v.move(line[3], right-124, y+17, 124, 24)
 	}
+	v.move(locationLabel, left, 121, row, 16)
+	v.move(location, left, 138, row-132, 190)
+	v.move(chooseLocation, right-124, 138, 124, 24)
 	v.move(copyAllied, left, 253, 270, 22)
 	for i, line := range [][2]uintptr{{resolutionLabel, resolutionControl}, {filterLabel, filterControl}, {windowLabel, windowControl}} {
 		col := (row + 8) / 3
@@ -356,7 +359,7 @@ func (v *winWizard) browse(kind string, field uintptr) {
 	if err == nil {
 		v.controls[field].set(path)
 		if field == location {
-			v.verified = nil
+			v.observeLocation(time.Now(), true)
 		}
 		if field == alliedPath {
 			v.captured = false
@@ -368,8 +371,10 @@ func (v *winWizard) browse(kind string, field uintptr) {
 }
 func (v *winWizard) target() string {
 	if v.updating {
-		root, _ := v.verified["path"].(string)
-		return root
+		if strings.TrimSpace(v.controls[location].text()) == v.locationInput {
+			return v.verified.path
+		}
+		return ""
 	}
 	return v.installer.root
 }
@@ -380,32 +385,85 @@ func (v *winWizard) displayOptions(path string, preset bool) updateRequest {
 	return updateRequest{Path: path, Resolution: v.selection(resolutionControl, resolutions),
 		Scale: v.selection(filterControl, filters), Window: v.selection(windowControl, windowModes)}
 }
-func (v *winWizard) check(path string) {
-	v.verified = nil
-	v.async(func() func() {
-		result, _, err := v.installer.update(updateRequest{Path: path}, "api/location")
-		return func() {
-			if err != nil {
-				v.message = err.Error()
-				return
-			}
-			info := result.(map[string]any)
-			v.controls[location].set(info["path"].(string))
-			v.verified = info
-			v.message = v.verifiedStatus()
-			focusWindow.Call(uintptr(v.controls[primaryAction]))
-		}
-	})
+
+type locationResult struct {
+	input string
+	info  updateLocationInfo
 }
 
-func (v *winWizard) verifiedStatus() string {
-	if conflict := v.verified["conflict"]; conflict != nil {
-		return fmt.Sprint(conflict)
+// An editable combo box reports every keystroke. Give pasted or typed paths
+// time to settle, and check a committed selection on the next timer tick.
+func (v *winWizard) observeLocation(now time.Time, immediate bool) {
+	input := strings.TrimSpace(v.controls[location].text())
+	if input != v.locationInput {
+		v.locationInput = input
+		v.verified = updateLocationInfo{}
+		v.locationDue = time.Time{}
+		v.message = ""
+		if input != "" {
+			v.locationDue = now.Add(400 * time.Millisecond)
+		}
 	}
-	if count, _ := v.verified["count"].(int); count == 0 {
+	if immediate && input != "" {
+		v.verified = updateLocationInfo{}
+		v.locationDue = now
+		v.message = ""
+	}
+}
+
+func (v *winWizard) pollLocation(now time.Time, busy bool) {
+	if v.updating {
+		v.observeLocation(now, v.locationSelected)
+		v.locationSelected = false
+	}
+	select {
+	case result := <-v.locationResults:
+		v.locationChecking = false
+		if result.input == v.locationInput {
+			v.verified = result.info
+			v.locationDue = time.Time{}
+		}
+	default:
+	}
+	if !v.updating || busy || v.locationChecking || v.locationDue.IsZero() || now.Before(v.locationDue) {
+		return
+	}
+	input := v.locationInput
+	v.locationDue = time.Time{}
+	v.locationChecking = true
+	go func() {
+		result := locationResult{input: input}
+		if root, err := selectedRoot(input); err == nil {
+			result.info = v.installer.updateLocation(root)
+		}
+		v.locationResults <- result
+	}()
+}
+
+func (v *winWizard) locationStatus() string {
+	if v.locationInput == "" {
+		return ""
+	}
+	if v.locationChecking || !v.locationDue.IsZero() {
+		return v.tr("Checking the Recomp folder…", "Recomp-map controleren…")
+	}
+	if v.verified.conflict != nil {
+		return v.verified.conflict.Error()
+	}
+	if v.verified.path == "" {
+		return v.tr("Choose a Recomp folder containing run_lift.py and game/game.exe.", "Kies een Recomp-map met run_lift.py en game/game.exe.")
+	}
+	if v.verified.count == 0 {
 		return v.tr("Source files are up to date. You can rebuild.", "Bronbestanden zijn actueel. Je kunt opnieuw bouwen.")
 	}
 	return v.tr("Installation verified. Ready to update.", "Installatie gecontroleerd. Je kunt updaten.")
+}
+
+func (v *winWizard) selectUpdateFolder(path string) {
+	v.updating = true
+	v.layout()
+	v.controls[location].set(path)
+	v.observeLocation(time.Now(), true)
 }
 
 func (v *winWizard) managePlacement(path string) {
@@ -421,10 +479,7 @@ func (v *winWizard) managePlacement(path string) {
 			if plan.Destination != "" {
 				if plan.Existing {
 					if v.alert(v.tr("Select the existing installation in Programs?", "De bestaande installatie in Programma's selecteren?")+"\n"+plan.Destination, 0x24) == 6 {
-						v.updating = true
-						v.layout()
-						v.controls[location].set(plan.Destination)
-						v.check(plan.Destination)
+						v.selectUpdateFolder(plan.Destination)
 						return
 					}
 				} else {
@@ -449,10 +504,7 @@ func (v *winWizard) managePlacement(path string) {
 						return
 					}
 					if choice.Relocate {
-						v.updating = true
-						v.layout()
-						v.controls[location].set(result["path"])
-						v.check(result["path"])
+						v.selectUpdateFolder(result["path"])
 					} else {
 						v.message = v.tr("Shortcuts saved.", "Snelkoppelingen opgeslagen.")
 					}
@@ -466,11 +518,6 @@ func (v *winWizard) managePlacement(path string) {
 }
 
 func (v *winWizard) command(id uintptr) {
-	if id == location {
-		v.verified = nil
-		v.message = ""
-		return
-	}
 	if v.pending || v.installer.snapshotState().Status == "running" {
 		return
 	}
@@ -484,13 +531,12 @@ func (v *winWizard) command(id uintptr) {
 		v.updating = id == modeUpdate
 		v.layout()
 		v.message = ""
+		if v.updating {
+			v.observeLocation(time.Now(), true)
+		}
 	case languageControl:
-		verifiedMessage := v.verified != nil && v.message == v.verifiedStatus()
 		v.dutch = ctrl[id].send(cbGetCurSel, 0, 0) == 1
 		v.localize()
-		if verifiedMessage {
-			v.message = v.verifiedStatus()
-		}
 	case closeButton:
 		destroyWindow.Call(v.window)
 		return
@@ -508,8 +554,6 @@ func (v *winWizard) command(id uintptr) {
 		v.browse("hd-source", hdSource)
 	case chooseLocation:
 		v.browse("installation", location)
-	case checkLocation:
-		v.check(strings.TrimSpace(ctrl[location].text()))
 	case copyAllied:
 		allied := strings.TrimSpace(ctrl[alliedPath].text())
 		v.async(func() func() {
@@ -565,7 +609,7 @@ func (v *winWizard) command(id uintptr) {
 	case primaryAction:
 		opts := v.artworkOptions()
 		if v.updating {
-			if path == "" || v.verified["conflict"] != nil {
+			if path == "" || v.verified.conflict != nil {
 				return
 			}
 			v.perform(func() error {
@@ -586,13 +630,15 @@ func (v *winWizard) refresh() {
 		return
 	}
 	state := v.installer.snapshotState()
+	busy := v.pending || state.Status == "running"
+	v.pollLocation(time.Now(), busy)
 	if state.StartedAt != v.lastJob {
 		v.lastJob, v.appliedJob = state.StartedAt, false
 	}
 	if state.Status == "done" && !v.appliedJob {
 		v.appliedJob = true
-		if v.verified != nil && state.Update && !state.HDOnly && v.target() == state.Target {
-			v.verified["playable"] = true
+		if state.Update && !state.HDOnly && v.verified.path == state.Target {
+			v.verified.playable = true
 		}
 	}
 	ctrl := v.controls
@@ -613,11 +659,10 @@ func (v *winWizard) refresh() {
 		ctrl[id].visible(v.updating)
 	}
 	ctrl[placementButton].visible(v.updating || state.Ready)
-	busy := v.pending || state.Status == "running"
 	hasTarget := v.target() != ""
 	playable := state.Ready
 	if v.updating {
-		playable, _ = v.verified["playable"].(bool)
+		playable = hasTarget && v.verified.playable
 	}
 	matches := state.Update == v.updating && (state.Target == "" || state.Target == v.target())
 	intro := v.tr("Choose both original English Red Alert 2 CDs or disc images.", "Kies beide originele Engelstalige cd’s of cd-images van Red Alert 2.")
@@ -632,10 +677,10 @@ func (v *winWizard) refresh() {
 		primary = v.tr("Build again", "Opnieuw bouwen")
 	}
 	if v.updating {
-		intro = v.tr("Select the Recomp folder, then check it before updating.", "Selecteer de Recomp-map en controleer die voordat je updatet.")
+		intro = v.tr("Choose your existing Recomp folder.", "Kies de map van je bestaande Recomp-installatie.")
 		heading = v.tr("Update Recomp", "Recomp updaten")
 		primary = v.tr("Update", "Updaten")
-		ok = hasTarget && v.verified["conflict"] == nil
+		ok = hasTarget && v.verified.conflict == nil
 	}
 	if ctrl[titleControl].text() != heading {
 		ctrl[titleControl].set(heading)
@@ -688,6 +733,9 @@ func (v *winWizard) refresh() {
 				status += v.tr(" Backup: ", " Back-up: ") + state.Backup
 			}
 		}
+	}
+	if status == "" && v.updating {
+		status = v.locationStatus()
 	}
 	if status != v.lastStatus {
 		ctrl[statusControl].set(status)
