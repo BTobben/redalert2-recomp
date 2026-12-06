@@ -75,7 +75,6 @@ func inspectPlacement(source string) (*placementPlan, error) {
 			} else if dst == preferredInstall() {
 				plan.Destination = dst
 				plan.Existing = true
-				return plan, nil
 			}
 		}
 	}

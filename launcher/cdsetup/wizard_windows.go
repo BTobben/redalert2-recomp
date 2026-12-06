@@ -78,6 +78,8 @@ type winWizard struct {
 	message                             string
 	lastJob                             int64
 	appliedJob                          bool
+	pickingMedia                        bool
+	placementOffered                    map[string]bool
 }
 
 type controlDef struct {
@@ -354,7 +356,9 @@ func (v *winWizard) perform(operation func() error, success string) {
 	})
 }
 func (v *winWizard) browse(kind string, field uintptr) {
+	v.pickingMedia = true
 	path, err := pickWindowsMedia(v.window, kind, !v.dutch)
+	v.pickingMedia = false
 	v.message = ""
 	if err == nil {
 		v.controls[field].set(path)
@@ -466,34 +470,62 @@ func (v *winWizard) selectUpdateFolder(path string) {
 	v.observeLocation(time.Now(), true)
 }
 
-func (v *winWizard) managePlacement(path string) {
+func (v *winWizard) offerPlacement() {
+	if v.pending || v.pickingMedia {
+		return
+	}
+	state := v.installer.snapshotState()
+	if state.Status == "running" {
+		return
+	}
+	path := v.target()
+	playable := state.Ready
+	if v.updating {
+		playable = v.verified.playable
+	}
+	if path != "" && playable && !v.placementOffered[strings.ToLower(path)] {
+		v.managePlacement(path, true)
+	}
+}
+
+func (v *winWizard) managePlacement(path string, automatic bool) {
+	v.placementOffered[strings.ToLower(path)] = true
+	previous := v.message
 	v.async(func() func() {
 		plan, err := inspectPlacement(path)
+		playable := regularFile(hostPath(path))
 		return func() {
-			v.message = ""
+			v.message = previous
 			if err != nil && (plan == nil || plan.Destination == "") {
 				v.message = err.Error()
 				return
 			}
-			choice := placementRequest{Path: path}
-			if plan.Destination != "" {
-				if plan.Existing {
-					if v.alert(v.tr("Select the existing installation in Programs?", "De bestaande installatie in Programma's selecteren?")+"\n"+plan.Destination, 0x24) == 6 {
-						v.selectUpdateFolder(plan.Destination)
-						return
-					}
-				} else {
-					choice.Relocate = v.alert(v.tr("Copy the installation to Programs?", "De installatie naar Programma's kopiëren?")+"\n"+plan.Destination, 0x24) == 6
+			if !plan.Desktop && !plan.Menu && plan.Destination == "" {
+				if !automatic {
+					v.message = v.tr("No folder or shortcut changes needed.", "De programmamap en snelkoppelingen hoeven niet te worden aangepast.")
 				}
+				return
 			}
-			if plan.Desktop || choice.Relocate {
+			choice := placementRequest{Path: path}
+			if plan.Existing {
+				question := v.tr("A different Recomp installation already exists in your programs folder. Select that installation?",
+					"Er staat al een andere Recomp-installatie in je programmamap. Wil je die installatie selecteren?")
+				if v.alert(question+"\n\n"+plan.Destination, 0x124) == 6 {
+					v.selectUpdateFolder(plan.Destination)
+					return
+				}
+			} else if plan.Destination != "" {
+				question := v.tr("Copy this installation to your programs folder? Your original folder stays available.",
+					"Wil je deze installatie naar je programmamap kopiëren? De oorspronkelijke map blijft beschikbaar.")
+				choice.Relocate = v.alert(question+"\n\n"+plan.Destination, 0x124) == 6
+			}
+			if plan.Desktop || choice.Relocate && playable {
 				choice.Desktop = v.alert(v.tr("Create a desktop shortcut?", "Een bureaubladsnelkoppeling maken?"), 0x24) == 6
 			}
-			if plan.Menu || choice.Relocate {
+			if plan.Menu || choice.Relocate && playable {
 				choice.Menu = v.alert(v.tr("Create a Start menu shortcut?", "Een snelkoppeling in het Startmenu maken?"), 0x24) == 6
 			}
 			if !choice.Relocate && !choice.Desktop && !choice.Menu {
-				v.message = v.tr("The installation folder and shortcuts are ready.", "De programmamap en snelkoppelingen staan klaar.")
 				return
 			}
 			v.async(func() func() {
@@ -504,7 +536,10 @@ func (v *winWizard) managePlacement(path string) {
 						return
 					}
 					if choice.Relocate {
-						v.selectUpdateFolder(result["path"])
+						destination := result["path"]
+						v.placementOffered[strings.ToLower(destination)] = true
+						v.selectUpdateFolder(destination)
+						v.message = v.tr("The installation is now available in your programs folder.", "De installatie staat nu in je programmamap.")
 					} else {
 						v.message = v.tr("Shortcuts saved.", "Snelkoppelingen opgeslagen.")
 					}
@@ -576,7 +611,7 @@ func (v *winWizard) command(id uintptr) {
 		v.perform(func() error { _, _, err := v.installer.update(q, "api/display"); return err }, v.tr("Display settings saved.", "Beeldinstellingen opgeslagen."))
 	case placementButton:
 		if path != "" {
-			v.managePlacement(path)
+			v.managePlacement(path, false)
 		}
 	case hdPrepare:
 		if path == "" {

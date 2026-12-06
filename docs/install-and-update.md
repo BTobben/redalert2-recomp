@@ -42,6 +42,10 @@ You can update directly from upstream Recomp v0.1.4 or from a fork release candi
 
 ![Completed update with the backup path and HD artwork status](screenshots/cdsetup/en/07-update-complete.webp)
 
+## Windows installation folder and shortcuts
+
+For a playable installation, Setup offers to create missing desktop and Start menu shortcuts. If the installation is on the desktop or in Downloads, Setup offers to copy it to your personal programs folder and switches to that copy when it is ready. You can also use **Folder and shortcuts** later without rebuilding.
+
 ## Windows build recovery
 
 Setup regenerates the CMake build cache if an installation was moved or a different pcrecomp toolkit is selected. If MSVC runs out of heap space, Setup retries with one compiler job and can reduce optimisation for the generated source files named by the compiler. If a build still fails, the build log shows the error and the installation folder contains the full `setup.log`.

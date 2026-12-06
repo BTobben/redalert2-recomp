@@ -42,6 +42,10 @@ Je kunt rechtstreeks bijwerken vanaf de originele Recomp v0.1.4 of een eerdere r
 
 ![Update voltooid met back-up en status van het HD-pakket](screenshots/cdsetup/07-update-klaar.png)
 
+## Programmamap en snelkoppelingen op Windows
+
+Bij een speelklare installatie biedt Setup ontbrekende snelkoppelingen aan voor het bureaublad en het Startmenu. Staat de installatie op het bureaublad of in Downloads, dan biedt Setup aan die naar je persoonlijke programmamap te kopiëren. Na het kopiëren gebruikt Setup de nieuwe map om het spel te starten. Je kunt dit ook later regelen via **Programmamap en snelkoppelingen**. Hiervoor is geen nieuwe build nodig.
+
 ## Windows-build herstellen
 
 Setup vernieuwt de CMake-cache als de installatie is verplaatst of als je een andere pcrecomp-toolkit gebruikt. Als MSVC te weinig heapgeheugen heeft, probeert Setup het met één compilatietaak en kan het de optimalisatie verlagen voor de gegenereerde bronbestanden die de compiler noemt. Als de build alsnog stopt, toont de wizard de fout in het bouwlog. Het volledige log staat als `setup.log` in de installatiemap.

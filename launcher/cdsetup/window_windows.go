@@ -141,7 +141,7 @@ func runWindowsWizard(a *installer) error {
 	language, _, _ := kernel32.NewProc("GetUserDefaultUILanguage").Call()
 	view := &winWizard{installer: a, instance: instance, font: font, headingFont: heading, dpi: int(dpi), theme: theme,
 		dutch: language&0x3ff == 0x13, controls: map[uintptr]winControl{}, complete: make(chan func(), 1),
-		locationResults: make(chan locationResult, 1)}
+		locationResults: make(chan locationResult, 1), placementOffered: make(map[string]bool)}
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
 	icon, _, _ := user32.NewProc("LoadIconW").Call(instance, 101)
 	class := winClass{
@@ -276,6 +276,7 @@ func (v *winWizard) windowProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		default:
 		}
 		v.refresh()
+		v.offerPlacement()
 		return 0
 	case 0x10: // WM_CLOSE
 		if v.pending || v.installer.snapshotState().Status == "running" {
