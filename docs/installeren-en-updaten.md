@@ -44,7 +44,7 @@ Je kunt rechtstreeks bijwerken vanaf de originele Recomp v0.1.4 of een eerdere r
 
 ## Programmamap en snelkoppelingen op Windows
 
-Bij een speelklare installatie biedt Setup ontbrekende snelkoppelingen aan voor het bureaublad en het Startmenu. Staat de installatie op het bureaublad of in Downloads, dan biedt Setup aan die naar je persoonlijke programmamap te kopiëren. Na het kopiëren gebruikt Setup de nieuwe map om het spel te starten. Je kunt dit ook later regelen via **Programmamap en snelkoppelingen**. Hiervoor is geen nieuwe build nodig.
+Na een geslaagde installatie of update biedt Setup aan snelkoppelingen op het bureaublad en in het Startmenu te maken of te herstellen. Staat de installatie op het bureaublad of in Downloads, dan biedt Setup aan die naar je persoonlijke programmamap te kopiëren. Na het kopiëren gebruikt Setup de nieuwe map om het spel te starten. Via **Programmamap en snelkoppelingen** kun je deze opties ook rechtstreeks beheren zonder opnieuw te bouwen.
 
 ## Windows-build herstellen
 

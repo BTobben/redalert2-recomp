@@ -56,7 +56,7 @@ including modes larger than the monitor.
 
 ## Windows installation folder and shortcuts
 
-For a playable installation, Setup offers to create or repair desktop and Start menu shortcuts. If the installation is on the desktop or in Downloads, Setup offers to copy it to your personal programs folder and switches to that copy when it is ready. You can also use **Folder and shortcuts** later without rebuilding.
+After a successful install or update, Setup offers to create or repair desktop and Start menu shortcuts. If the installation is on the desktop or in Downloads, Setup offers to copy it to your personal programs folder and switches to that copy when it is ready. Use **Folder and shortcuts** to manage these options directly without rebuilding.
 
 ## Windows build recovery
 

@@ -488,15 +488,20 @@ func (v *winWizard) offerPlacement() {
 		return
 	}
 	state := v.installer.snapshotState()
-	if state.Status == "running" {
+	// A verified folder can already be playable before the user has asked
+	// for an update. Offer placement only for the build that just finished.
+	if state.Status != "done" || state.HDOnly || state.Update != v.updating {
 		return
 	}
 	path := v.target()
+	if path == "" || !strings.EqualFold(path, state.Target) {
+		return
+	}
 	playable := state.Ready
 	if v.updating {
 		playable = v.verified.playable
 	}
-	if path != "" && playable && !v.placementOffered[strings.ToLower(path)] {
+	if playable && !v.placementOffered[strings.ToLower(path)] {
 		v.managePlacement(path, true)
 	}
 }
