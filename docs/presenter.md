@@ -87,6 +87,17 @@ A `--scale` or `--fullscreen` on the command line wins over the file.
 
 ## UI scale
 
+Red Alert 2 on Windows and native Linux offers the same **UI Scale** choices
+in the game's display settings and the F10 menu. **Native** keeps the
+sidebar at its original pixel size. **Auto** caps the reference height at
+1080 lines. The other choices lay out the sidebar at the selected reference
+height, up to the game's current height. The renderer scales the sidebar and
+command bar to fit. A changed reference takes effect when the game lays out
+the sidebar again. The mouse wheel and zoom keys keep their own battlefield
+zoom setting.
+
+### Legacy Windows scaling in Yuri's Revenge
+
 The art stays at its native size at any resolution, so at 3440x1440 the
 sidebar is a 168-pixel strip down the right edge and its build icons are
 small. A larger sidebar needs room the game doesn't lay out: the strip is the
@@ -337,9 +348,8 @@ to zoom from 100% to 200%. Plus and minus are the default hotkeys when
 those keys are free. Linux also accepts the number pad by default. The map zooms under the cursor and
 the sidebar and command bar stay at the same size. Near a map edge the crop
 stops at the available image. Linux eases between steps over 120 ms.
-The guest resolution stays fixed. Above a 1080-line game mode, the Linux host
-lays out the sidebar at 1080 lines and scales the sidebar and command bar to the
-display. Clicks and drag selection use the coordinates of the visible map and HUD.
+The guest resolution stays fixed. Clicks and drag selection use the
+coordinates of the visible map and HUD.
 Under **Customize Keyboard → Interface**, select **Zoom In** or **Zoom Out**
 to rebind the map zoom keys on either platform. With menus open, the wheel
 navigates lists and drop-downs.

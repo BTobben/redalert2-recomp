@@ -18,7 +18,7 @@ extern int menu_zoom(void);
 
 typedef struct {
     SDL_Rect world, view, source;
-    int sidebar_h;
+    battle_hud hud;
 } zoom_view;
 
 /* The display thread owns the animation, and updates the input snapshot
@@ -42,17 +42,15 @@ static void zoom_update(int active, int w, int h) {
     static double from, percent, ax, ay, fx, fy;
     static uint64_t started;
     zoom_view shown = zoom_shown;
-    if (!active || w <= 168 || h <= 32) {
+    if (!active || w <= BATTLE_SIDEBAR_W + BATTLE_BAR_H || h <= BATTLE_BAR_H) {
         zoom_shown = (zoom_view){0};
         SDL_AtomicSet(&zoom_anchor,0);
         return;
     }
 
-    int sidebar_h = ra2_ui_sidebar_layout(h);
-    int sidebar_w = (168 * h + sidebar_h / 2) / sidebar_h;
-    int bar_h = (32 * h + sidebar_h / 2) / sidebar_h;
-    SDL_Rect world = {0, 0, w - 168, h - 32};
-    SDL_Rect view = {0, 0, w - sidebar_w, h - bar_h};
+    battle_hud hud = battle_hud_layout(w, h, ra2_ui_sidebar_layout(h));
+    SDL_Rect world = {0, 0, hud.world.w, hud.world.h};
+    SDL_Rect view = {0, 0, hud.view.w, hud.view.h};
 
     uint64_t now = SDL_GetPerformanceCounter();
     int next = menu_zoom();
@@ -82,11 +80,11 @@ static void zoom_update(int active, int w, int h) {
         double t = (double)(now - started) * (1000.0 / 120) / SDL_GetPerformanceFrequency();
         percent = t >= 1.0 ? target : from + (target - from) * t * t * (3 - 2 * t);
     }
-    zoom_shown = (zoom_view){world, view, zoom_crop(world, view, percent, ax, ay, fx, fy), sidebar_h};
+    zoom_shown = (zoom_view){world, view, zoom_crop(world, view, percent, ax, ay, fx, fy), hud};
 }
 
 static int zoom_transformed(zoom_view layout) {
-    return layout.sidebar_h && (!SDL_RectEquals(&layout.world, &layout.source) ||
+    return layout.hud.sidebar_h && (!SDL_RectEquals(&layout.world, &layout.source) ||
                                  !SDL_RectEquals(&layout.world, &layout.view));
 }
 
@@ -102,28 +100,13 @@ void ra2_radar_viewport(int *center_x, int *center_y, int *width, int *height) {
     *height = crop.h;
 }
 
-static int bar_source_width(zoom_view layout) {
-    return SDL_min(layout.world.w, layout.view.w * 32 / (layout.world.h + 32 - layout.view.h));
-}
-
 static void zoom_to_game(int *x, int *y) {
     zoom_raw_x = *x;
     zoom_raw_y = *y;
     zoom_view layout = zoom_input;
     if (zoom_transformed(layout) && ra2_battle_view_visible()) {
-        SDL_Rect world = layout.world, view = layout.view, source = layout.source;
-        if (*x >= view.w) {
-            *x = world.w + battle_map_pixel(*x - view.w, world.w + 168 - view.w, 168);
-            *y = battle_map_pixel(*y, world.h + 32, layout.sidebar_h);
-        } else if (*y >= view.h) {
-            int strip = bar_source_width(layout), end = battle_map_pixel(strip - 32, strip, view.w);
-            *x = *x >= end ? world.w - 32 + battle_map_pixel(*x - end, view.w - end, 32)
-                           : battle_map_pixel(*x, end, strip - 32);
-            *y = world.h + battle_map_pixel(*y - view.h, world.h + 32 - view.h, 32);
-        } else {
-            *x = source.x + battle_map_pixel(*x, view.w, source.w);
-            *y = source.y + battle_map_pixel(*y, view.h, source.h);
-        }
+        SDL_Rect source = layout.source;
+        battle_hud_to_game(layout.hud, (battle_crop){source.x, source.y, source.w, source.h}, x, y);
     }
     zoom_game_x = *x;
     zoom_game_y = *y;
@@ -136,9 +119,9 @@ static void zoom_from_game(int *x, int *y) {
     SDL_Rect world = layout.world, view = layout.view, source = layout.source;
     if (*x >= world.w) {
         *x = view.w + battle_map_pixel(*x - world.w, 168, world.w + 168 - view.w);
-        *y = SDL_clamp(battle_map_pixel(*y, layout.sidebar_h, world.h + 32), 0, world.h + 31);
+        *y = SDL_clamp(battle_map_pixel(*y, layout.hud.sidebar_h, world.h + 32), 0, world.h + 31);
     } else if (*y >= world.h) {
-        int strip = bar_source_width(layout), end = battle_map_pixel(strip - 32, strip, view.w);
+        int strip = layout.hud.bar_source_w, end = view.w - layout.hud.bar_cap_w;
         *x = *x >= world.w - 32 ? end + battle_map_pixel(*x - world.w + 32, 32, view.w - end)
                                : SDL_clamp(battle_map_pixel(*x, strip - 32, end), 0, end - 1);
         *y = view.h + battle_map_pixel(*y - world.h, 32, world.h + 32 - view.h);
@@ -149,7 +132,7 @@ static void zoom_from_game(int *x, int *y) {
 }
 
 static unsigned pointer_anchor(void) {
-    if (!zoom_shown.sidebar_h || !g_win || g_released) return 0;
+    if (!zoom_shown.hud.sidebar_h || !g_win || g_released) return 0;
     int x,y;
     if (g_rel) {
         hle_input_position(&x,&y);
@@ -222,12 +205,12 @@ static void zoom_draw_world(SDL_Texture *texture, SDL_Rect dest, int w, int h) {
 
 static void copy_battle_hud(SDL_Texture *scene, SDL_Rect picture, SDL_Rect world, int w, int h) {
     zoom_view active = zoom_shown;
-    if (active.sidebar_h && active.sidebar_h != h) {
+    if (active.hud.sidebar_h && active.hud.sidebar_h != h) {
         SDL_Rect view = zoom_world_destination(picture, w, h);
         int right = view.x + view.w, bottom = view.y + view.h;
         int bar_h = picture.y + picture.h - bottom;
-        int bar_w = bar_source_width(active), cap = view.w * 32 / bar_w;
-        zoom_copy(scene, (SDL_Rect){world.w, 0, 168, active.sidebar_h},
+        int bar_w = active.hud.bar_source_w, cap = active.hud.bar_cap_w * picture.w / w;
+        zoom_copy(scene, (SDL_Rect){world.w, 0, 168, active.hud.sidebar_h},
                   (SDL_Rect){right, picture.y, picture.w - view.w, picture.h}, w, h);
         zoom_copy(scene, (SDL_Rect){0, world.h, bar_w - 32, 32},
                   (SDL_Rect){picture.x, bottom, view.w - cap, bar_h}, w, h);

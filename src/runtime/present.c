@@ -24,6 +24,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <ctype.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -54,7 +55,7 @@ static const char k_hlsl[] =
 "Texture2D t0 : register(t0);\n"
 "SamplerState s_lin : register(s0);\n"
 "SamplerState s_pt : register(s1);\n"
-"cbuffer C : register(b0) { float2 src; float2 dst; int mode; int p0; int p1; int p2; float2 world; float2 cropPos; float2 cropSize; float2 picture; };\n"
+"cbuffer C : register(b0) { float2 src; float2 dst; int mode; int p0; int p1; int p2; float2 world; float2 cropPos; float2 cropSize; float2 picture; float4 hud; float2 cap; float2 pad; };\n"
 "struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
 "V vs(uint id : SV_VertexID) {\n"
 "  V o; float2 p = float2((id << 1) & 2, id & 2);\n"
@@ -89,13 +90,24 @@ static const char k_hlsl[] =
 "float4 ps(V i) : SV_Target {\n"
 "  float3 c;\n"
 "  if (mode == 5) return float4(blur(i.uv), 1);\n"
-"  float2 uv = i.uv; float2 zoomScale = float2(1,1);\n"
-"  float2 lo = 0.5 / src, hi = 1.0 - lo;\n"
+"  float2 uv = i.uv, from = float2(0,0), area = float2(1,1);\n"
+"  float2 at = float2(0,0), extent = float2(1,1);\n"
 "  if (uv.x < world.x && uv.y < world.y) {\n"
-"    hi = cropPos + cropSize - lo; lo = cropPos + lo;\n"
-"    uv = clamp(cropPos + uv * cropSize / world, lo, hi);\n"
-"    zoomScale = world / cropSize;\n"
+"    from = cropPos; area = cropSize; extent = world;\n"
+"  } else if (hud.z > 0) {\n"
+"    if (uv.x >= world.x) {\n"
+"      from.x = hud.x; area = float2(1 - hud.x, hud.z);\n"
+"      at.x = world.x; extent.x = 1 - world.x;\n"
+"    } else {\n"
+"      from.y = hud.y; area.y = 1 - hud.y; at.y = world.y; extent.y = 1 - world.y;\n"
+"      if (uv.x < world.x - cap.x) { area.x = hud.w - cap.y; extent.x = world.x - cap.x; }\n"
+"      else { from.x = hud.x - cap.y; area.x = cap.y; at.x = world.x - cap.x; extent.x = cap.x; }\n"
+"    }\n"
 "  }\n"
+"  float2 halfTexel = 0.5 / src;\n"
+"  float2 lo = from + halfTexel, hi = from + area - halfTexel;\n"
+"  uv = clamp(from + (uv - at) * area / extent, lo, hi);\n"
+"  float2 zoomScale = extent / area;\n"
 "  float2 displayScale = dst * zoomScale / src;\n"
 "  float2 pictureScale = dst * zoomScale / picture;\n"
 "  if (pictureScale.x < 1.0 || pictureScale.y < 1.0) {\n"
@@ -119,6 +131,7 @@ typedef struct {
     float src[2], dst[2];
     int mode, padding[3];
     float world[2], crop_pos[2], crop_size[2], picture[2];
+    float hud[4], cap[2], hud_padding[2];
 } present_constants;
 
 static struct {
@@ -172,17 +185,20 @@ static int g_attack_move_eat_right;      /* a right press cancelled attack-move:
 static volatile LONG g_gw = 800, g_gh = 600;   /* the game's picture, last frame */
 static RECT g_dst;                       /* where it is drawn in the client area */
 static int g_cut_at, g_cut_w;            /* a menu's black band left out, in game x (cut_menu_band) */
-static POINT ui_to_game(POINT p);        /* a point of the UI-scaled picture in game x, y (ui_compose) */
-#define SIDEBAR_W 168
-#define UI_BAR_H 32
-static volatile LONG g_ui_drawn = 1;      /* used by the drawing and pointer transforms */
+#define SIDEBAR_W BATTLE_SIDEBAR_W
+#define UI_BAR_H BATTLE_BAR_H
 static volatile LONG zoom_percent = 150;
 #ifdef RA2_TARGET_GAME
+static battle_hud g_hud;                /* latest displayed HUD, on the window thread */
 static battle_crop g_world_crop;          /* latest displayed crop, on the window thread */
-static int g_world_w, g_world_h, g_crop_percent;
+static int g_crop_percent;
 static POINT g_zoom_anchor = {-1, -1};
 static DECLSPEC_ALIGN(8) volatile LONG64 g_radar_crop, g_scroll_point;
 static void zoom_constants(present_constants *constants, int w, int h);
+static int rendered_sidebar_height(int height);
+#else
+static POINT ui_to_game(POINT p);
+static volatile LONG g_ui_drawn = 1;
 #endif
 static void forward_mouse(UINT m, WPARAM w, int x, int y);
 static int g_fullscreen;
@@ -485,11 +501,11 @@ void ra2_edge_scroll_pointer(int *x, int *y) {
 }
 
 static int zoom_battle_active(void) {
-    return *(volatile uint8_t*)(uintptr_t)0xA40D0Bu != 0 && !g_cut_w && !host_menu_cursor();
+    return !g_cut_w && !host_menu_cursor();
 }
 
 static int in_world(POINT p) {
-    return p.x >= 0 && p.y >= 0 && p.x < g_world_w && p.y < g_world_h;
+    return p.x >= 0 && p.y >= 0 && p.x < g_hud.view.w && p.y < g_hud.view.h;
 }
 
 static int zoom_pointer(HWND window, POINT *result) {
@@ -505,62 +521,80 @@ static POINT to_game(int x, int y) {
     POINT p = to_picture(x, y);
 #ifdef RA2_TARGET_GAME
     LONG64 edge_point = 0;
-    if (g_crop_percent > 100 && zoom_battle_active() && in_world(p)) {
+    if (g_hud.sidebar_h && zoom_battle_active()) {
         POINT raw = p;
-        p.x = g_world_crop.x + battle_map_pixel(p.x, g_world_w, g_world_crop.w);
-        p.y = g_world_crop.y + battle_map_pixel(p.y, g_world_h, g_world_crop.h);
-        edge_point = pack_zoom(raw.x, raw.y, p.x, p.y);
+        int x = p.x, y = p.y;
+        battle_hud_to_game(g_hud, g_world_crop, &x, &y);
+        p = (POINT){x, y};
+        if (in_world(raw))
+            edge_point = pack_zoom(battle_map_pixel(raw.x, g_hud.view.w, g_hud.world.w),
+                                   battle_map_pixel(raw.y, g_hud.view.h, g_hud.world.h), p.x, p.y);
     }
     publish_zoom(&g_scroll_point, edge_point);
 #endif
     if (g_cut_w && p.x >= g_cut_at) p.x += g_cut_w;
+#ifdef RA2_TARGET_GAME
+    return p;
+#else
     return ui_to_game(p);
+#endif
 }
 
 #ifdef RA2_TARGET_GAME
 static void zoom_constants(present_constants *constants, int w, int h) {
-    int active = zoom_battle_active();
-    int world_w = active ? w - SIDEBAR_W * (int)g_ui_drawn : 0;
-    int world_h = active ? h - UI_BAR_H * (int)g_ui_drawn : 0;
-    if (world_w <= 0 || world_h <= 0) world_w = world_h = 0;
-
-    int percent = (int)zoom_percent;
-    int same_world = world_w == g_world_w && world_h == g_world_h;
-    if (!same_world || percent != g_crop_percent) {
-        battle_crop previous = same_world ? g_world_crop : (battle_crop){0, 0, world_w, world_h};
-        g_world_w = world_w;
-        g_world_h = world_h;
-        g_crop_percent = percent;
-        LONG64 radar = 0;
-        if (world_w) {
-            double fx = 0.5, fy = 0.5;
-            if (same_world && in_world(g_zoom_anchor)) {
-                fx = (g_zoom_anchor.x + 0.5) / world_w;
-                fy = (g_zoom_anchor.y + 0.5) / world_h;
-            }
-            double ax = previous.x + fx * previous.w, ay = previous.y + fy * previous.h;
-            g_world_crop = battle_zoom_crop(world_w, world_h, world_w, world_h, percent, ax, ay, fx, fy);
-            if (percent > 100)
-                radar = pack_zoom(g_world_crop.x, g_world_crop.y, g_world_crop.w, g_world_crop.h);
+    static int visible;
+    if (!zoom_battle_active() || w <= SIDEBAR_W + UI_BAR_H || h <= UI_BAR_H) {
+        if (visible) {
+            publish_zoom(&g_radar_crop, 0);
+            publish_zoom(&g_scroll_point, 0);
         }
+        visible = 0;
+        return;
+    }
+    battle_hud hud = battle_hud_layout(w, h, rendered_sidebar_height(h));
+    int percent = (int)zoom_percent;
+    int same_world = hud.world.w == g_hud.world.w && hud.world.h == g_hud.world.h;
+    int same_view = hud.view.w == g_hud.view.w && hud.view.h == g_hud.view.h;
+    if (!visible || !same_world || !same_view || percent != g_crop_percent) {
+        battle_crop previous = same_world ? g_world_crop : hud.world;
+        g_hud = hud;
+        g_crop_percent = percent;
+        double fx = 0.5, fy = 0.5;
+        if (visible && same_world && same_view && in_world(g_zoom_anchor)) {
+            fx = (g_zoom_anchor.x + 0.5) / hud.view.w;
+            fy = (g_zoom_anchor.y + 0.5) / hud.view.h;
+        }
+        double ax = previous.x + fx * previous.w, ay = previous.y + fy * previous.h;
+        g_world_crop = battle_zoom_crop(hud.world.w, hud.world.h, hud.view.w, hud.view.h, percent, ax, ay, fx, fy);
+        LONG64 radar = g_world_crop.w != hud.world.w || g_world_crop.h != hud.world.h
+            ? pack_zoom(g_world_crop.x, g_world_crop.y, g_world_crop.w, g_world_crop.h) : 0;
         g_zoom_anchor = (POINT){-1, -1};
         publish_zoom(&g_radar_crop, radar);
         publish_zoom(&g_scroll_point, 0);
         POINT client;
-        if (world_w && !g_capture_target && !GetCapture() && GetForegroundWindow() == d.hwnd &&
+        if (!g_capture_target && !GetCapture() && GetForegroundWindow() == d.hwnd &&
             GetCursorPos(&client) && ScreenToClient(d.hwnd, &client) && PtInRect(&g_dst, client)) {
             WPARAM buttons = ((GetKeyState(VK_SHIFT) < 0) ? MK_SHIFT : 0)
                            | ((GetKeyState(VK_CONTROL) < 0) ? MK_CONTROL : 0);
             forward_mouse(WM_MOUSEMOVE, buttons, client.x, client.y);
         }
     }
-    if (world_w && percent > 100) {
-        constants->world[0] = (float)world_w / w;
-        constants->world[1] = (float)world_h / h;
+    visible = 1;
+    if (percent > 100 || hud.sidebar_h != h) {
+        constants->world[0] = (float)hud.view.w / w;
+        constants->world[1] = (float)hud.view.h / h;
         constants->crop_pos[0] = (float)g_world_crop.x / w;
         constants->crop_pos[1] = (float)g_world_crop.y / h;
         constants->crop_size[0] = (float)g_world_crop.w / w;
         constants->crop_size[1] = (float)g_world_crop.h / h;
+        if (hud.sidebar_h != h) {
+            constants->hud[0] = (float)hud.world.w / w;
+            constants->hud[1] = (float)hud.world.h / h;
+            constants->hud[2] = (float)hud.sidebar_h / h;
+            constants->hud[3] = (float)hud.bar_source_w / w;
+            constants->cap[0] = (float)hud.bar_cap_w / w;
+            constants->cap[1] = (float)BATTLE_BAR_H / w;
+        }
     }
 }
 #endif
@@ -701,7 +735,27 @@ static int cut_menu_band(uint32_t* f, int w, int h, int s) {
  * battle's height, in the battle (the game drawing its cursor), with no menu
  * band cut. A scale is used only where the sidebar keeps at least the 600
  * lines it has at 800x600. */
-#define UI_RADAR_H 0x9E                  /* the sidebar's rect starts below the radar */
+#ifdef RA2_TARGET_GAME
+static volatile LONG g_ui_reference;
+static volatile LONG g_sidebar_layout;
+
+int32_t ra2_ui_sidebar_h(int32_t h) {
+    int screen = h + BATTLE_RADAR_H;
+    if (screen < 600 || screen > 4096) return h;
+    int reference = (int)InterlockedCompareExchange(&g_ui_reference, 0, 0);
+    int logical = battle_ui_height(screen, reference);
+    InterlockedExchange(&g_sidebar_layout, (LONG)((unsigned)screen << 16 | (unsigned)logical));
+    return logical - BATTLE_RADAR_H;
+}
+
+int32_t ra2_ui_view_h(int32_t h) { return h; }
+
+static int rendered_sidebar_height(int height) {
+    unsigned layout = (unsigned)InterlockedCompareExchange(&g_sidebar_layout, 0, 0);
+    return (int)(layout >> 16) == height ? (int)(layout & 65535) : height;
+}
+#else
+#define UI_RADAR_H BATTLE_RADAR_H
 #define UI_MIN_H 600
 static volatile LONG g_ui_scale = 1;     /* the setting: 1, 2 or 3 */
 static volatile LONG g_ui_live = 1;      /* the scale the battle's sidebar was laid out with */
@@ -766,6 +820,7 @@ static int ui_compose(const uint32_t* f, int w, int h, const uint32_t** out) {
     InterlockedExchange(&g_ui_drawn, s);
     return ow;
 }
+#endif
 
 /* Transform the transparent HD layer the same way as the legacy picture.
  * Keep the original layer intact for the next partial update. */
@@ -780,7 +835,9 @@ static const uint32_t* overlay_with_ui(const uint32_t* in, int original, int wid
         buffer = larger;
         capacity = count;
     }
+#ifndef RA2_TARGET_GAME
     const int ui = (int)g_ui_drawn;
+#endif
     for (int y = 0; y < rows; ++y) {
         uint32_t *out = buffer + (size_t)y * stride;
         const uint32_t *row = in + (size_t)y * source_stride;
@@ -788,6 +845,7 @@ static const uint32_t* overlay_with_ui(const uint32_t* in, int original, int wid
             const size_t left = (size_t)g_cut_at * n;
             memcpy(out, row, left * sizeof *out);
             memcpy(out + left, row + (original - SIDEBAR_W) * n, (stride - left) * sizeof *out);
+#ifndef RA2_TARGET_GAME
         } else if (ui > 1) {
             const int base = (original - SIDEBAR_W) * n;
             const int bar = (height - UI_BAR_H * ui) * n;
@@ -799,6 +857,7 @@ static const uint32_t* overlay_with_ui(const uint32_t* in, int original, int wid
             }
             const uint32_t *side = in + (size_t)(y / ui) * source_stride + base;
             for (int x = base; x < stride; ++x) out[x] = side[(x - base) / ui];
+#endif
         } else {
             return NULL;
         }
@@ -806,6 +865,7 @@ static const uint32_t* overlay_with_ui(const uint32_t* in, int original, int wid
     return buffer;
 }
 
+#ifndef RA2_TARGET_GAME
 static POINT ui_to_game(POINT p) {
     int s = (int)g_ui_drawn, base = (int)g_gw - SIDEBAR_W * s, bar = (int)g_gh - UI_BAR_H * s;
     if (s > 1 && p.x >= base) p.x = base + (p.x - base) / s, p.y /= s;
@@ -816,6 +876,9 @@ static POINT ui_to_game(POINT p) {
 /* The game width that, with the UI scale's wider sidebar, makes a picture w
  * wide: a resolution picked from the menu is the size on screen. */
 static int ui_game_w(int w, int h) { return ui_fits(h, (int)g_ui_scale) ? w - SIDEBAR_W * ((int)g_ui_scale - 1) : w; }
+#else
+static int ui_game_w(int w, int h) { (void)h; return w; }
+#endif
 
 static void forward_mouse(UINT m, WPARAM w, int x, int y) {
     POINT gp = to_game(x, y), local;
@@ -1023,8 +1086,12 @@ static void settings_save(HWND hw) {
         _snprintf(hv, sizeof hv - 1, "%d", ra2_vox_hd_show ? ra2_vox_scale() : 0), hv[sizeof hv - 1] = 0;
         WritePrivateProfileStringA("present", hdvox_key(), hv, g_ini);   /* 0 off, 2 or 3 the scale */
         WritePrivateProfileStringA("present", "hdvox_aa", ra2_vox_aa ? "1" : "0", g_ini);   /* 1x-smooth overlay */
-        _snprintf(hv, sizeof hv - 1, "%ld", g_ui_scale), hv[sizeof hv - 1] = 0;
-        WritePrivateProfileStringA("present", "uiscale", hv, g_ini);    /* 1, 2 or 3 */
+#ifdef RA2_TARGET_GAME
+        snprintf(hv, sizeof hv, "%ld", InterlockedCompareExchange(&g_ui_reference, 0, 0));
+#else
+        snprintf(hv, sizeof hv, "%ld", g_ui_scale);
+#endif
+        WritePrivateProfileStringA("present", "uiscale", hv, g_ini);
     }
     WritePrivateProfileStringA("present", "healthbars", battleinfo_bars_name(ra2_healthbars), g_ini);
     WritePrivateProfileStringA("present", "buildinfo", ra2_buildinfo ? "1" : "0", g_ini);
@@ -1186,16 +1253,21 @@ enum { ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 496
        ID_BARS_MODE = 900, ID_BUILDINFO = 910 };
 #define MAX_MENU_MODS 64
 
-enum { SET_DISPLAY_FILTER, SET_DISPLAY_ZOOM, SET_DISPLAY_VOXELS, SET_DISPLAY_RESOLUTION };
+enum { SET_DISPLAY_FILTER, SET_DISPLAY_UI_SCALE, SET_DISPLAY_VOXELS, SET_DISPLAY_RESOLUTION };
 
 int ra2_display_filter(void) { return g_mode; }
-int ra2_display_zoom(void) { return (zoom_percent - 100) / 25; }
 void ra2_set_display_filter(int index) {
     if (g_present_hwnd) SendMessageA(g_present_hwnd,WM_APP+0x40,SET_DISPLAY_FILTER,index);
 }
-void ra2_set_display_zoom(int index) {
-    if (g_present_hwnd) SendMessageA(g_present_hwnd,WM_APP+0x40,SET_DISPLAY_ZOOM,index);
+#ifdef RA2_TARGET_GAME
+int ra2_display_ui_scaling(void) { return 1; }
+int ra2_display_ui_scale(void) {
+    return battle_ui_option_index((int)InterlockedCompareExchange(&g_ui_reference, 0, 0));
 }
+void ra2_set_display_ui_scale(int index) {
+    if (g_present_hwnd) SendMessageA(g_present_hwnd, WM_APP+0x40, SET_DISPLAY_UI_SCALE, index);
+}
+#endif
 
 int ra2_display_live(void) { return separate_shell_mode(); }
 int ra2_display_voxels(void) { return ra2_vox_mode(); }
@@ -1218,13 +1290,6 @@ static void settings_menu(HWND hw) {             /* at the mouse */
     POINT at;
     HMENU m = CreatePopupMenu(), sc = CreatePopupMenu(), bars = CreatePopupMenu(), res = CreatePopupMenu();
     HMENU mods = CreatePopupMenu();
-#ifdef RA2_TARGET_GAME
-    HMENU zoom = CreatePopupMenu();
-    const char *levels[] = {"100% (wide view)", "125%", "150% (default)", "175%", "200% (close)"};
-    for (int i = 0; i < 5; i++)
-        AppendMenuA(zoom, MF_STRING | (zoom_percent == 100 + 25 * i ? MF_CHECKED : 0), 950 + i, levels[i]);
-    AppendMenuA(m, MF_POPUP, (UINT_PTR)zoom, "Battlefield zoom");
-#endif
     HMENU controls = CreatePopupMenu();
     HMENU hd = CreatePopupMenu();
     HMENU ui = CreatePopupMenu();
@@ -1276,10 +1341,17 @@ static void settings_menu(HWND hw) {             /* at the mouse */
     AppendMenuA(controls, MF_STRING | (cursor_lock_on() ? MF_CHECKED : 0), ID_CURSOR_LOCK,
                 "Keep the mouse in the picture in battle");
     AppendMenuA(m, MF_POPUP, (UINT_PTR)controls, "Controls");
+#ifdef RA2_TARGET_GAME
+    for (int i = 0; i < RA2_UI_SCALE_CHOICES; ++i)
+        AppendMenuA(ui, MF_STRING | (ra2_display_ui_scale() == i ? MF_CHECKED : 0), ID_UI + i,
+                    battle_ui_options[i].label);
+    AppendMenuA(m, MF_POPUP, (UINT_PTR)ui, "UI scale");
+#else
     AppendMenuA(ui, MF_STRING | (g_ui_scale == 1 ? MF_CHECKED : 0), ID_UI + 1, "Off");
     AppendMenuA(ui, MF_STRING | (g_ui_scale == 2 ? MF_CHECKED : 0), ID_UI + 2, "2x (game resolution 1200 lines or more)");
     AppendMenuA(ui, MF_STRING | (g_ui_scale == 3 ? MF_CHECKED : 0), ID_UI + 3, "3x (1800 lines or more)");
     AppendMenuA(m, MF_POPUP, (UINT_PTR)ui, "UI scale, the sidebar (next battle)");
+#endif
     {   /* battleinfo.c */
         static const char* const bars_label[3] = { "When selected (original)", "When damaged", "Always" };
         for (int i = 0; i < 3; i++)
@@ -1309,8 +1381,7 @@ static void settings_menu(HWND hw) {             /* at the mouse */
     if (g_selftest) fprintf(stderr, "[input] settings menu (self-test: not shown)\n");
     g_in_settings = 0;
     DestroyMenu(m);                                          /* and its submenus */
-    if (cmd >= 950 && cmd < 955) set_zoom(100 + (cmd - 950) * 25);
-    else if (cmd >= ID_SCALE && cmd < ID_SCALE + NMODES) g_mode = cmd - ID_SCALE;
+    if (cmd >= ID_SCALE && cmd < ID_SCALE + NMODES) g_mode = cmd - ID_SCALE;
     else if (cmd == ID_BARS || cmd == ID_BARS + 1) g_bars = cmd - ID_BARS;
     else if (cmd == ID_FULL) set_fullscreen(hw, !g_fullscreen);
     else if (cmd >= ID_HDVOX && cmd <= ID_HDVOX + 3) ra2_vox_set_mode(cmd - ID_HDVOX);
@@ -1319,6 +1390,10 @@ static void settings_menu(HWND hw) {             /* at the mouse */
     else if (cmd == ID_CURSOR_LOCK) g_cursor_lock = !cursor_lock_on();
     else if (cmd >= ID_BARS_MODE && cmd < ID_BARS_MODE + 3) ra2_healthbars = cmd - ID_BARS_MODE;
     else if (cmd == ID_BUILDINFO) ra2_buildinfo = !ra2_buildinfo;
+#ifdef RA2_TARGET_GAME
+    else if (cmd >= ID_UI && cmd < ID_UI + RA2_UI_SCALE_CHOICES)
+        InterlockedExchange(&g_ui_reference, battle_ui_options[cmd - ID_UI].height);
+#else
     else if (cmd >= ID_UI + 1 && cmd <= ID_UI + 3) {
         /* the picture keeps its size on screen: the game is made narrower
          * by what the wider sidebar adds, or wider by what it gave back */
@@ -1326,6 +1401,7 @@ static void settings_menu(HWND hw) {             /* at the mouse */
         InterlockedExchange(&g_ui_scale, cmd - ID_UI);
         if (shown) set_game_resolution(ui_game_w(shown, *OPT_H), *OPT_H);
     }
+#endif
     else if (cmd >= ID_AUTO && cmd <= ID_AUTO + 2) detect_resolution(hw, cmd - ID_AUTO + RES_AUTOMATIC);
     else if (cmd >= ID_RES && cmd < ID_RES + NRES)       /* the size on screen, with the UI scale's sidebar */
         set_game_resolution(ui_game_w(k_res[cmd - ID_RES][0], k_res[cmd - ID_RES][1]), k_res[cmd - ID_RES][1]);
@@ -1430,7 +1506,11 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
         case SET_DISPLAY_FILTER:
             if (l >= 0 && l < NMODES) g_mode = (int)l;
             break;
-        case SET_DISPLAY_ZOOM: set_zoom(100 + (int)l * 25); break;
+#ifdef RA2_TARGET_GAME
+        case SET_DISPLAY_UI_SCALE:
+            if (l >= 0 && l < RA2_UI_SCALE_CHOICES) InterlockedExchange(&g_ui_reference, battle_ui_options[l].height);
+            break;
+#endif
         case SET_DISPLAY_VOXELS: ra2_vox_set_mode((int)l); break;
         case SET_DISPLAY_RESOLUTION:
             if (l > RES_CURRENT && l < RES_PRESET_START) detect_resolution(hw, (int)l);
@@ -1704,9 +1784,11 @@ static DWORD WINAPI present_thread(LPVOID arg) {
             continue;
         }
         int full = gw;
-        const uint32_t* pic;
+        const uint32_t* pic = frame;
         gw = cut_menu_band(frame, gw, gh, 1);
+#ifndef RA2_TARGET_GAME
         gw = ui_compose(frame, gw, gh, &pic);
+#endif
         InterlockedExchange(&g_gw, gw);
         InterlockedExchange(&g_gh, gh);
         QueryPerformanceCounter(&t1);
@@ -1831,8 +1913,26 @@ void present_start(int mode, int fullscreen) {
     }
     ra2_vox_hd_on = 1;                      /* on or off, F10 can switch them on (hdvox.h) */
     {
+#ifdef RA2_TARGET_GAME
+        int reference = GetPrivateProfileIntA("present", "uiscale", 0, g_ini);
+        /* Older Windows builds saved a multiplier. Use the closest preset
+         * to the logical height it implied for the user's existing mode. */
+        if (reference == 1) reference = -1;
+        else if (reference == 2 || reference == 3) {
+            int height = GetPrivateProfileIntA("Video", "ScreenHeight", BATTLE_AUTO_UI_HEIGHT, RA2_INI_NAME);
+            int old_height = height / reference, distance = INT_MAX;
+            reference = BATTLE_AUTO_UI_HEIGHT;
+            for (int i = 2; i < RA2_UI_SCALE_CHOICES; ++i) {
+                int candidate = battle_ui_options[i].height;
+                int difference = abs(old_height - candidate);
+                if (difference < distance) reference = candidate, distance = difference;
+            }
+        }
+        if (battle_ui_option_index(reference) >= 0) InterlockedExchange(&g_ui_reference, reference);
+#else
         int us = GetPrivateProfileIntA("present", "uiscale", 1, g_ini);
         InterlockedExchange(&g_ui_scale, us == 2 || us == 3 ? us : 1);
+#endif
     }
     detect_resolution(NULL, RES_CURRENT);
     if (mode >= 0) g_mode = mode;

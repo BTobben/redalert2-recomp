@@ -35,31 +35,19 @@
 static SDL_atomic_t zoom_percent = {150};
 int menu_zoom(void) { return SDL_AtomicGet(&zoom_percent); }
 void menu_load_zoom(int p) { if (p >= 100 && p <= 200 && p % 25 == 0) SDL_AtomicSet(&zoom_percent, p); }
-#if RA2_ZOOM_INPUT
 static SDL_atomic_t ui_reference;
-static const int ui_heights[RA2_UI_SCALE_CHOICES] = {0, -1, 1440, 1080, 900, 720};
-const char *const ra2_ui_scale_labels[RA2_UI_SCALE_CHOICES] = {
-    "UI Scale: Auto", "UI Scale: Native", "UI Scale: 1440p",
-    "UI Scale: 1080p", "UI Scale: 900p", "UI Scale: 720p",
-};
-
+int ra2_display_ui_scaling(void) { return RA2_ZOOM_INPUT; }
 int menu_ui_scale(void) { return SDL_AtomicGet(&ui_reference); }
 void menu_load_ui_scale(int reference) {
-    for (int i = 0; i < RA2_UI_SCALE_CHOICES; ++i)
-        if (reference == ui_heights[i]) SDL_AtomicSet(&ui_reference, reference);
+    if (battle_ui_option_index(reference) >= 0) SDL_AtomicSet(&ui_reference, reference);
 }
 int menu_ui_height(int height) {
-    int reference = menu_ui_scale();
-    return reference < 0 ? height : SDL_min(height, reference ? reference : 1080);
+    return battle_ui_height(height, menu_ui_scale());
 }
 
 int ra2_display_ui_scale(void) {
-    int reference = menu_ui_scale();
-    for (int i = 0; i < RA2_UI_SCALE_CHOICES; ++i)
-        if (reference == ui_heights[i]) return i;
-    return 0;
+    return battle_ui_option_index(menu_ui_scale());
 }
-#endif
 uint32_t ra2_zoom_size(uint32_t w, uint32_t h) {
     return battlefield_size(w, h, RA2_ZOOM_INPUT ? 100 : menu_zoom());
 }
@@ -70,21 +58,19 @@ static void set_zoom(int percent) {
     fprintf(stderr, "[display] battlefield zoom %d%%\n", percent);
 }
 
-enum { ID_ZOOM = 700, ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 496, ID_HDVOX = 500, ID_MOD = 600 };
+enum { ID_ZOOM = 700, ID_UI = 800, ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 496, ID_HDVOX = 500, ID_MOD = 600 };
 
 static const char *const k_scale[] = { "sharp", "smooth", "crt", "nearest", "integer" };
 static const char *const k_scale_label[] = { "Sharp (default)", "Smooth", "CRT", "Nearest", "Integer" };
-static hle_menu_item_t g_zoom[5], g_main[9], g_scale[5], g_bars[2], g_hd[4], g_res[NRES + 3], g_mods[MAX_MENU_MODS + 1];
+static hle_menu_item_t g_view_options[RA2_UI_SCALE_CHOICES], g_main[9], g_scale[5], g_bars[2], g_hd[4], g_res[NRES + 3], g_mods[MAX_MENU_MODS + 1];
 static char g_res_label[NRES + 2][40], g_mod_names[MAX_MENU_MODS][128];
 static int g_nmods;
 static void (*g_save)(void);
-#if RA2_ZOOM_INPUT
 void ra2_set_display_ui_scale(int index) {
-    if (index < 0 || index >= RA2_UI_SCALE_CHOICES) return;
-    menu_load_ui_scale(ui_heights[index]);
+    if (!ra2_display_ui_scaling() || index < 0 || index >= RA2_UI_SCALE_CHOICES) return;
+    menu_load_ui_scale(battle_ui_options[index].height);
     if (g_save) g_save();
 }
-#endif
 static int (*g_next_key)(int sdl_scancode, int down);   /* mods.c's F9 */
 
 /* key=val in [sec] of an INI file, in place: its line replaced (with keep,
@@ -499,6 +485,7 @@ static void switch_mod(const char *name) {
 }
 
 static void chosen(int id) {
+    if (id >= ID_UI && id < ID_UI + RA2_UI_SCALE_CHOICES) { ra2_set_display_ui_scale(id - ID_UI); return; }
     if (id >= ID_ZOOM && id < ID_ZOOM + 5) set_zoom(100 + (id - ID_ZOOM) * 25);
     else if (id >= ID_SCALE && id < ID_SCALE + 5) hle_screen_scale(k_scale[id - ID_SCALE]);
     else if (id == ID_BARS || id == ID_BARS + 1) hle_screen_bars(id - ID_BARS);
@@ -520,9 +507,7 @@ int ra2_display_filter(void) {
         if (!strcmp(scale,k_scale[i])) return i;
     return 0;
 }
-int ra2_display_zoom(void) { return (menu_zoom() - 100) / 25; }
 void ra2_set_display_filter(int index) { chosen(ID_SCALE + index); }
-void ra2_set_display_zoom(int index) { chosen(ID_ZOOM + index); }
 
 int ra2_display_voxels(void) { return ra2_vox_mode(); }
 void ra2_set_display_voxels(int index) { chosen(ID_HDVOX + index); }
@@ -574,10 +559,17 @@ void menu_display_options(void) {
         g_mods[nm++] = (hle_menu_item_t){ g_mod_names[i], NULL, ID_MOD + 1 + i, !strcasecmp(mods_active(), g_mod_names[i]), NULL, 0 };
     if (!g_nmods) g_mods[nm++] = (hle_menu_item_t){ "(put mods in the mods folder: mods/README.md)", NULL, 0, 0, NULL, 0 };
 #ifdef RA2_TARGET_GAME
-    static const char *const zoom_labels[] = {"100% (wide view)", "125%", "150% (default)", "175%", "200% (close)"};
-    for (int i = 0; i < 5; i++)
-        g_zoom[i] = (hle_menu_item_t){zoom_labels[i], NULL, ID_ZOOM + i, menu_zoom() == 100 + 25 * i, NULL, 0};
-    g_main[n++] = (hle_menu_item_t){"Battlefield zoom", RA2_ZOOM_INPUT ? "Mouse wheel" : "Ctrl + / -", 0, 0, g_zoom, 5};
+    if (ra2_display_ui_scaling()) {
+        for (int i = 0; i < RA2_UI_SCALE_CHOICES; i++)
+            g_view_options[i] = (hle_menu_item_t){battle_ui_options[i].label, NULL, ID_UI + i,
+                                         ra2_display_ui_scale() == i, NULL, 0};
+        g_main[n++] = (hle_menu_item_t){"UI scale", NULL, 0, 0, g_view_options, RA2_UI_SCALE_CHOICES};
+    } else {
+        static const char *const zoom_labels[] = {"100% (wide view)", "125%", "150% (default)", "175%", "200% (close)"};
+        for (int i = 0; i < 5; i++)
+            g_view_options[i] = (hle_menu_item_t){zoom_labels[i], NULL, ID_ZOOM + i, menu_zoom() == 100 + 25 * i, NULL, 0};
+        g_main[n++] = (hle_menu_item_t){"Battlefield zoom", "Ctrl + / -", 0, 0, g_view_options, 5};
+    }
 #endif
     g_main[n++] = (hle_menu_item_t){ "Scaling", "F12", 0, 0, g_scale, 5 };
     g_main[n++] = (hle_menu_item_t){ "Bars beside the picture", NULL, 0, 0, g_bars, 2 };

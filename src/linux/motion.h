@@ -44,8 +44,6 @@ int ra2_motion_draw_patches(ra2_motion_field *field, SDL_Renderer *renderer, SDL
 int ra2_screen_overlay_sampling(int w, int h);
 int ra2_ui_sidebar_layout(int height);
 void ra2_screen_zoom_anchor(void);
-enum { RA2_UI_SCALE_CHOICES = 6 };
-extern const char *const ra2_ui_scale_labels[RA2_UI_SCALE_CHOICES];
 int menu_ui_scale(void);
 void menu_load_ui_scale(int reference);
 int menu_ui_height(int height);
