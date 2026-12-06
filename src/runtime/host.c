@@ -403,6 +403,9 @@ static void shim_focus_query(void) {    /* GetActiveWindow, GetForegroundWindow,
 /* Dialogs the same way: a top-level one is created hidden (WS_VISIBLE
  * cleared in the template for the call), made invisible, then shown. */
 #ifdef RA2_TARGET_GAME
+enum { KEYBOARD_DIALOG = 0xA3, KEYBOARD_CATEGORY = 1223, KEYBOARD_RESET = 1232 };
+static void zoom_restore_default_keys(void);
+
 typedef HWND display_window;
 #include "display_buttons.h"
 static display_window display_child(HWND h,int id) { return GetDlgItem(h,id); }
@@ -433,7 +436,10 @@ static LRESULT CALLBACK display_window_proc(HWND h,UINT m,WPARAM w,LPARAM l) {
     if (m == WM_COMMAND && display_command(h,(unsigned)w,(HWND)l)) return 1;
     WNDPROC previous = (WNDPROC)GetPropA(h,"RA2DisplayPreviousProc");
     if (m == WM_NCDESTROY) RemovePropA(h,"RA2DisplayPreviousProc");
-    return CallWindowProcA(previous,h,m,w,l);
+    LRESULT result = CallWindowProcA(previous,h,m,w,l);
+    if (m == WM_COMMAND && w == KEYBOARD_RESET && GetDlgItem(h, KEYBOARD_CATEGORY))
+        zoom_restore_default_keys();
+    return result;
 }
 static LRESULT CALLBACK display_button_hook(int code, WPARAM wp, LPARAM lp) {
     if (code >= 0) {
@@ -465,11 +471,12 @@ static void shim_CreateDialogIndirectParamA(void) {
         if (saved & WS_VISIBLE) ShowWindow(h, SW_SHOWNOACTIVATE);
     }
 #ifdef RA2_TARGET_GAME
-    if (h && display_dialog(resource_id) && display_child(h,DISPLAY_FILTER)) {
+    int display = h && display_dialog(resource_id) && display_child(h,DISPLAY_FILTER);
+    if (display || (h && resource_id == KEYBOARD_DIALOG)) {
         WNDPROC previous = (WNDPROC)GetWindowLongPtrA(h,GWLP_WNDPROC);
         if (previous && SetPropA(h,"RA2DisplayPreviousProc",(HANDLE)previous)) {
             SetWindowLongPtrA(h,GWLP_WNDPROC,(LONG_PTR)display_window_proc);
-            display_layout(h,resource_id);
+            if (display) display_layout(h,resource_id);
         }
     }
 #endif
@@ -1515,7 +1522,99 @@ static DWORD WINAPI unmute_thread(LPVOID unused) {
     return 0;
 }
 
+#ifdef RA2_TARGET_GAME
+/* Use the same command names as Linux so RA2 owns the Interface list, key
+ * conflicts, and persistence in Keyboard.ini on both desktop hosts. */
+enum {
+    ZOOM_COMMAND_VECTOR = 0x00832358, ZOOM_COMMAND_ADD = 0x0051E360,
+    ZOOM_KEY_MAP = 0x00832380, ZOOM_KEY_ADD = 0x0051E3B0,
+    ZOOM_INTERFACE_VTABLE = 0x007A3D0C
+};
+static const char *const zoom_command_names[] = {"RecompZoomIn", "RecompZoomOut"};
+static const wchar_t *const zoom_command_titles[] = {L"Zoom In", L"Zoom Out"};
+static const wchar_t *const zoom_command_descriptions[] = {
+    L"Zoom in on the battlefield at the mouse pointer.",
+    L"Zoom out of the battlefield at the mouse pointer.",
+};
+static const unsigned zoom_default_keys[] = {VK_OEM_PLUS, VK_OEM_MINUS};
+static uint32_t zoom_commands[2], zoom_vtable[9], zoom_methods[5];
+
+static void zoom_guest_call(uint32_t address, uint32_t instance, int nargs, const uint32_t *args) {
+    uint32_t eax = g_eax, ecx = g_ecx, edx = g_edx, esp = g_esp, caller = g_cur_func;
+    uint32_t fk = g_flag_k, fa = g_flag_a, fb = g_flag_b, fc = g_flag_cf;
+    g_ecx = instance;
+    native32_call_guest(address, nargs, args);
+    g_eax = eax; g_ecx = ecx; g_edx = edx; g_esp = esp; g_cur_func = caller;
+    g_flag_k = fk; g_flag_a = fa; g_flag_b = fb; g_flag_cf = fc;
+}
+
+static int zoom_index(void) { return g_ecx == (uint32_t)(uintptr_t)&zoom_commands[1]; }
+static void zoom_command_destroy(void) { g_eax = g_ecx; g_esp += 8; }
+static void zoom_command_name(void) {
+    g_eax = (uint32_t)(uintptr_t)zoom_command_names[zoom_index()]; g_esp += 4;
+}
+static void zoom_command_title(void) {
+    g_eax = (uint32_t)(uintptr_t)zoom_command_titles[zoom_index()]; g_esp += 4;
+}
+static void zoom_command_description(void) {
+    g_eax = (uint32_t)(uintptr_t)zoom_command_descriptions[zoom_index()]; g_esp += 4;
+}
+static void zoom_command_execute(void) {
+    g_eax = (uint32_t)present_zoom_step(zoom_index() ? -1 : 1);
+    g_esp += 8;
+}
+
+static void zoom_bind_if_free(int index, unsigned key) {
+    if (!key || key > 0x7FF) return;
+    uint32_t object = (uint32_t)(uintptr_t)&zoom_commands[index];
+    uint32_t map = MEM32(ZOOM_KEY_MAP);
+    int count = (int)MEM32(ZOOM_KEY_MAP + 4);
+    if (count < 0 || count > 4096 || (count && !map)) return;
+    for (int i = 0; i < count; ++i)
+        if (MEM32(map + i * 8) == key || MEM32(map + i * 8 + 4) == object) return;
+    uint32_t args[] = {(uint32_t)(uintptr_t)&key, (uint32_t)(uintptr_t)&object};
+    zoom_guest_call(ZOOM_KEY_ADD, ZOOM_KEY_MAP, 2, args);
+}
+
+static void zoom_restore_default_keys(void) {
+    if (!zoom_commands[0]) return;
+    mach_enter();
+    for (int i = 0; i < 2; ++i) zoom_bind_if_free(i, zoom_default_keys[i]);
+    mach_leave();
+}
+
+static void zoom_init_commands(void) {
+    if (g_original || g_classic || zoom_commands[0] || !MEM32(ZOOM_COMMAND_VECTOR + 0x10)) return;
+    memcpy(zoom_vtable, (const void *)(uintptr_t)ZOOM_INTERFACE_VTABLE, sizeof zoom_vtable);
+    static const struct { int slot; recomp_func_t call; } methods[] = {
+        {0, zoom_command_destroy}, {1, zoom_command_name}, {2, zoom_command_title},
+        {4, zoom_command_description}, {8, zoom_command_execute},
+    };
+    for (int i = 0; i < sizeof methods / sizeof methods[0]; ++i) {
+        uint32_t address = (uint32_t)(uintptr_t)&zoom_methods[i];
+        native32_replace(address, methods[i].call);
+        zoom_vtable[methods[i].slot] = address;
+    }
+    char path[MAX_PATH];
+    DWORD length = GetFullPathNameA("Keyboard.ini", MAX_PATH, path, NULL);
+    for (int i = 0; i < 2; ++i) {
+        zoom_commands[i] = (uint32_t)(uintptr_t)zoom_vtable;
+        uint32_t object = (uint32_t)(uintptr_t)&zoom_commands[i];
+        uint32_t arg = (uint32_t)(uintptr_t)&object;
+        zoom_guest_call(ZOOM_COMMAND_ADD, ZOOM_COMMAND_VECTOR, 1, &arg);
+        unsigned key = length > 0 && length < MAX_PATH ?
+            GetPrivateProfileIntA("Hotkey", zoom_command_names[i], zoom_default_keys[i], path) : zoom_default_keys[i];
+        zoom_bind_if_free(i, key);
+    }
+    fprintf(stderr, "[input] battlefield zoom commands registered\n");
+}
+#endif
+
 void ra2_hook_debuglog(void) {
+#ifdef RA2_TARGET_GAME
+    /* The stock command table has been populated at this startup message. */
+    if (MEM32(g_esp + 4) == 0x007DB5B8u) zoom_init_commands();
+#endif
     if (g_debuglog || input_wants_log()) {
         char buf[1024];
         const char* fmt = (const char*)(uintptr_t)MEM32(g_esp + 4);

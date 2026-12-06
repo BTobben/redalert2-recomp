@@ -179,6 +179,7 @@ static int g_fullscreen;
 static RECT g_windowed;                  /* the window's rect before fullscreen */
 static HWND g_capture_target;            /* the game window a held button went to */
 static HWND g_present_hwnd;              /* this window, for present_real_mouse */
+#define WM_BATTLE_ZOOM (WM_APP + 0x41)
 #define WM_REAL_MOUSE (WM_APP + 0x10)    /* + (message - WM_MOUSEFIRST): lParam is a screen point */
 static POINT g_capture_off;              /* game point -> that window's client */
 static int g_selftest;                   /* --selftest-input: no window, the real cursor left alone */
@@ -1375,6 +1376,15 @@ static int battlefield_wheel(HWND window, WPARAM flags, LPARAM screen_point) {
 
 static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
+#ifdef RA2_TARGET_GAME
+    case WM_BATTLE_ZOOM:
+        if (zoom_battle_active()) {
+            int before = zoom_percent;
+            set_zoom(before + (w ? 25 : -25));
+            if (zoom_percent != before) settings_save(hw);
+        }
+        return 0;
+#endif
     case WM_APP+0x40:
         switch (w) {
         case SET_DISPLAY_FILTER:
@@ -1479,14 +1489,6 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
         forward_key(m, w, l);
         return 0;
     case WM_KEYDOWN:
-#ifdef RA2_TARGET_GAME
-        if ((GetKeyState(VK_CONTROL) & 0x8000) &&
-            (w == VK_ADD || w == VK_OEM_PLUS || w == VK_SUBTRACT || w == VK_OEM_MINUS)) {
-            if (!(l & 0x40000000)) set_zoom(zoom_percent + (w == VK_ADD || w == VK_OEM_PLUS ? 25 : -25));
-            settings_save(hw);
-            return 0;
-        }
-#endif
         if (ra2_modern_key((int)w, (l & 0x40000000) != 0)) return 0;
         if (presenter_key(hw, (int)w)) return 0;
         forward_key(m, w, l);
@@ -1688,6 +1690,13 @@ static DWORD WINAPI present_thread(LPVOID arg) {
         }
     }
 }
+
+#ifdef RA2_TARGET_GAME
+int present_zoom_step(int step) {
+    HWND window = g_present_hwnd;
+    return window && !host_menu_cursor() && PostMessageA(window, WM_BATTLE_ZOOM, step > 0, 0);
+}
+#endif
 
 void present_real_mouse(UINT m, WPARAM w, POINT screen) {
     if (g_present_hwnd) PostMessageA(g_present_hwnd, WM_REAL_MOUSE + (m - WM_MOUSEFIRST), w, MAKELPARAM(screen.x, screen.y));

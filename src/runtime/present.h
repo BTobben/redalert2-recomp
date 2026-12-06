@@ -15,6 +15,7 @@ void present_start(int mode, int fullscreen);
 
 /* The real mouse, from the game's thread under Wine (host.c): the message
  * and the screen point it happened at, handled as if the window had it. */
+int present_zoom_step(int step);            /* game command, dispatched on the presenter thread */
 void present_real_mouse(UINT m, WPARAM w, POINT screen);
 
 /* --controls classic|modern: the F10 Controls choice, over ra2.ini's (and
