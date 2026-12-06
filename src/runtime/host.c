@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #include <ddraw.h>
 #include <dsound.h>
@@ -1542,7 +1543,19 @@ void recomp_not_lifted(uint32_t va) {
  * static buffer, not stdio: a fault while another thread holds the CRT's
  * stderr lock, or with no stack left, otherwise ends with no report at all
  * (The Movies, docs/bringup.md). */
+static WCHAR g_crash_path[MAX_PATH];
 static char g_crash_buf[4096];
+
+static void set_crash_log_path(void) {
+    const WCHAR name[] = L"crash.log";
+    DWORD length = GetModuleFileNameW(NULL, g_crash_path, MAX_PATH);
+    WCHAR *file = length && length < MAX_PATH ? wcsrchr(g_crash_path, L'\\') : NULL;
+    if (file && (size_t)(file + 1 - g_crash_path) + sizeof name / sizeof *name <= MAX_PATH)
+        memcpy(file + 1, name, sizeof name);
+    else
+        g_crash_path[0] = 0;
+}
+
 static int g_crash_len;
 static void crash_emit(const char* fmt, ...) {
     va_list ap;
@@ -1576,6 +1589,14 @@ static LONG CALLBACK crash(EXCEPTION_POINTERS* ep) {
     }
     DWORD w;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), g_crash_buf, (DWORD)g_crash_len, &w, NULL);
+    if (g_crash_path[0]) {
+        HANDLE log = CreateFileW(g_crash_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+                                 FILE_ATTRIBUTE_NORMAL, NULL);
+        if (log != INVALID_HANDLE_VALUE) {
+            WriteFile(log, g_crash_buf, (DWORD)g_crash_len, &w, NULL);
+            CloseHandle(log);
+        }
+    }
     /* After the report, which must not wait on it: --calltrace buffers 4 MB,
      * and without this the entries nearest the fault were the ones lost. */
     recomp_trace_flush();
@@ -1640,6 +1661,7 @@ int main(int argc, char** argv) {
      * ExitProcess, which flushes nothing with the C runtime linked in (/MT):
      * a run that exited cleanly lost its last 4 KB, menus and all. */
     setvbuf(stderr, NULL, _IONBF, 0);
+    set_crash_log_path();
     /* --args FILE: more arguments, whitespace-separated, # to the end of a
      * line is a comment. A script that is a list of presses, for a caller
      * that can pass only one word (a launcher's setting, a scheduled task). */

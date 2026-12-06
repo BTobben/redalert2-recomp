@@ -70,6 +70,36 @@ func TestDisplayPreservesSettings(t *testing.T) {
 	}
 }
 
+func TestDisplayEnablesHighResModesWithoutReplacingSavedSize(t *testing.T) {
+	root := t.TempDir()
+	game := filepath.Join(root, "game")
+	if err := os.Mkdir(game, 0755); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(game, "RA2.INI")
+	initial := "[Video]\nScreenWidth=1024\nScreenHeight=768\nAllowHiResModes=no\n"
+	tests := []string{"auto"}
+	if runtime.GOOS == "windows" {
+		tests = append(tests, "")
+	}
+	for _, resolution := range tests {
+		if err := os.WriteFile(settings, []byte(initial), 0644); err != nil {
+			t.Fatal(err)
+		}
+		changes, err := displayChanges(root, updateRequest{Resolution: resolution})
+		if err != nil || len(changes) != 1 {
+			t.Fatal(changes, err)
+		}
+		want := strings.Replace(initial, "AllowHiResModes=no", "AllowHiResModes=yes", 1)
+		if resolution == "auto" {
+			want += "RecompAutoSize=auto\n"
+		}
+		if got := string(changes[0].after); got != want {
+			t.Fatalf("resolution %q: got %q, want %q", resolution, got, want)
+		}
+	}
+}
+
 func TestUpdateRestoresAfterWriteFailure(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "setup.sh")

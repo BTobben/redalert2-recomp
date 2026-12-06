@@ -24,7 +24,7 @@ next simulation frame. Loading a save applies the current battlefield size
 when simulation resumes, including the selected zoom.
 
 Battlefield zoom defaults to 150%. Select 100% for the widest view at the
-chosen resolution. Ctrl+mouse wheel or Ctrl+plus/minus changes it during a
+chosen resolution. Scrolling over the battlefield or using Ctrl+plus/minus changes it during a
 battle. The game draws into a smaller logical viewport as zoom increases,
 including its sidebar and command bar. It keeps the chosen aspect ratio and
 a minimum battlefield size of 640×480. Very small display modes can reach
@@ -68,8 +68,7 @@ display's own size (its logical size on a Retina Mac). On Windows the host
 answers DirectDraw's `EnumDisplayModes` itself with 640x480 and the sizes
 above, at 16 bits (`host.c`, `hl_EnumDisplayModes`): Windows 10 and 11 list no
 16-bit modes on many displays, the list was empty, and picking from it faulted
-in the game (its mode table indexed with the combo box's -1). The key is left
-to you there, and F10 is the way past 1024x768.
+in the game (its mode table indexed with the combo box's -1). The Windows presenter enables the key at startup, and F10 also offers the same high resolutions.
 
 Yuri's Revenge only saves the size picked there, for the next battle. Red
 Alert 2 changes to it at once: a box asks to confirm, the menus come back at

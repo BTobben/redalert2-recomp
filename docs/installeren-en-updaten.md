@@ -52,6 +52,8 @@ Setup vernieuwt de CMake-cache als de installatie is verplaatst of als je een an
 
 Zonder opgeslagen overrides kiest de Windows-versie de slagveldresolutie op basis van het scherm, de processor en het RAM. Op een geschikte pc met minstens 1 GB toegewezen videogeheugen op de standaardadapter kiest het spel 2× voertuigweergave. Op lichtere Windows-systemen kiest het 1× met randverzachting. Je kunt beide instellingen wijzigen via F10.
 
+Valt de game onverwacht uit in de Windows-versie, voeg dan indien aanwezig `build-game/crash.log` uit de installatiemap toe.
+
 ## HD-artwork
 
 Na een geslaagde installatie of update bereidt de wizard het pakket uit je lokale spelbestanden voor. Een geldig bestaand pakket wordt hergebruikt. Op een geschikte losse Vulkan-GPU gebruikt de wizard Real-ESRGAN voor grote ondoorzichtige afbeeldingen. De wizard mengt het 2×-resultaat met het bronartwork om textuur en kleuren te behouden. Kleine afbeeldingen en geïndexeerde sprites worden op de CPU verwerkt. Als een GPU-resultaat de kwaliteitscontrole niet doorstaat, maakt de wizard die afbeelding opnieuw met de lokale 2×-CPU-methode. Kies de methode of sla voorbereiding over onder **HD-artwork** op Windows of **Geavanceerde instellingen → HD-artwork voorbereiden** op Linux. Het spel laadt het resultaat uit `hd-textures/game-artwork/`.

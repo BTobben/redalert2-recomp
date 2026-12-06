@@ -959,10 +959,21 @@ static int default_hd_voxels(void) {
     return hd;
 }
 
+/* The Windows presenter enumerates virtual modes up to 4K. The stock
+ * game menu ignores modes over 1024x768 unless this flag is enabled. */
+static void enable_high_res_modes(const char *path) {
+    char value[8];
+    GetPrivateProfileStringA("Video", "AllowHiResModes", "", value, sizeof value, path);
+    if (_stricmp(value, "yes"))
+        WritePrivateProfileStringA("Video", "AllowHiResModes", "yes", path);
+}
+
 /* Read the physical mode of the monitor used by the presenter's window. */
 static void auto_resolution(HWND window) {
     char path[MAX_PATH], last[32];
-    GetFullPathNameA(RA2_INI_NAME, MAX_PATH, path, NULL);
+    DWORD length = GetFullPathNameA(RA2_INI_NAME, MAX_PATH, path, NULL);
+    if (!length || length >= MAX_PATH) return;
+    if (!window) enable_high_res_modes(path);
     int w = GetPrivateProfileIntA("Video", "ScreenWidth", 0, path);
     int h = GetPrivateProfileIntA("Video", "ScreenHeight", 0, path);
     GetPrivateProfileStringA("Video", "RecompAutoSize", "", last, sizeof last, path);
@@ -1191,6 +1202,34 @@ static int presenter_key_bound(int vk) {
     return input_key_is(KEY_SETTINGS, vk) || input_key_is(KEY_FULLSCREEN, vk) || input_key_is(KEY_SCALING, vk);
 }
 
+#ifdef RA2_TARGET_GAME
+static int battlefield_wheel(HWND window, WPARAM flags, LPARAM screen_point) {
+    static int remainder;
+    POINT point = {GET_X_LPARAM(screen_point), GET_Y_LPARAM(screen_point)};
+    int ui_scale = (int)g_ui_drawn;
+    int view_w = g_gw - SIDEBAR_W * ui_scale, view_h = g_gh - UI_BAR_H * ui_scale;
+    int drawn_w = g_dst.right - g_dst.left, drawn_h = g_dst.bottom - g_dst.top;
+    if (!window || view_w <= 0 || view_h <= 0 || g_cut_w || host_menu_cursor() ||
+        !ScreenToClient(window, &point) || !PtInRect(&g_dst, point) ||
+        (long long)(point.x - g_dst.left) * g_gw >= (long long)view_w * drawn_w ||
+        (long long)(point.y - g_dst.top) * g_gh >= (long long)view_h * drawn_h) {
+        remainder = 0;
+        return 0;
+    }
+    int previous = zoom_percent;
+    remainder += GET_WHEEL_DELTA_WPARAM(flags);
+    int zoom = previous + 25 * (remainder / WHEEL_DELTA);
+    remainder %= WHEEL_DELTA;
+    if (zoom < 100) zoom = 100;
+    if (zoom > 200) zoom = 200;
+    if (zoom != previous) {
+        set_zoom(zoom);
+        settings_save(window);
+    }
+    return 1;
+}
+#endif
+
 static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_APP+0x40:
@@ -1255,18 +1294,7 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_MOUSEWHEEL:
 #ifdef RA2_TARGET_GAME
-        if ((LOWORD(w) & MK_CONTROL) && !host_menu_cursor()) {
-            int steps = GET_WHEEL_DELTA_WPARAM(w);
-            static int remainder;
-            remainder += steps;
-            while (abs(remainder) >= WHEEL_DELTA) {
-                int dir = remainder > 0 ? 1 : -1;
-                set_zoom(zoom_percent + 25 * dir);
-                remainder -= dir * WHEEL_DELTA;
-            }
-            settings_save(hw);
-            return 0;
-        }
+        if (battlefield_wheel(hw, w, l)) return 0;
 #endif
         forward_key(m, w, l);
         return 0;

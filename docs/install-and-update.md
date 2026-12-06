@@ -52,6 +52,8 @@ Setup regenerates the CMake build cache if an installation was moved or a differ
 
 With no saved display overrides, the Windows game selects a battlefield resolution from the monitor, CPU and RAM. It defaults to 2× vehicle rendering on the default graphics adapter if it reports at least 1 GB of dedicated graphics memory and the system has enough headroom. It uses 1× smoothing on lighter native Windows systems. You can change these settings through F10.
 
+On Windows, if the game stops unexpectedly in the recompiled host, attach `build-game/crash.log` from the installation folder if it exists.
+
 ## HD artwork
 
 After a successful build, the wizard prepares artwork from your local game files. It reuses a complete pack when the sources and processing settings match. Automatic mode uses Real-ESRGAN for large opaque images on a supported discrete Vulkan GPU. The wizard mixes the 2× result with the source artwork to retain its texture and colour. Small images and indexed sprites use the CPU to preserve fine edges, transparency and team colours. The offline 2× CPU filter also handles any image the GPU cannot process or that fails validation. Choose a different method or skip preparation under **HD artwork** on Windows or **Advanced settings → Prepare HD artwork** on Linux. Recomp loads the generated artwork from `hd-textures/game-artwork/`.

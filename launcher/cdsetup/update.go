@@ -242,9 +242,9 @@ func displayChanges(root string, q updateRequest) ([]change, error) {
 	if q.External && (runtime.GOOS != "windows" || q.Window != "0" || q.Resolution != "1280x720") {
 		return nil, errors.New("Invalid Windows capture preset")
 	}
-	if q.Resolution != "" {
+	if q.Resolution != "" || runtime.GOOS == "windows" {
 		switch q.Resolution {
-		case "auto", "800x600", "1280x720", "1920x1080", "2560x1080", "2560x1440", "3440x1440", "3840x2160":
+		case "", "auto", "800x600", "1280x720", "1920x1080", "2560x1080", "2560x1440", "3440x1440", "3840x2160":
 		default:
 			return nil, errors.New("Unknown resolution")
 		}
@@ -273,13 +273,15 @@ func displayChanges(root string, q updateRequest) ([]change, error) {
 		if bytes.IndexByte(c.before, 0) >= 0 {
 			return nil, errors.New("Dit INI-bestand heeft een niet-ondersteunde tekstcodering.")
 		}
-		if q.Resolution == "auto" {
-			c.after = setINI(c.before, "Video", "RecompAutoSize", "auto")
-		} else {
+		c.after = setINI(c.before, "Video", "AllowHiResModes", "yes")
+		switch q.Resolution {
+		case "":
+		case "auto":
+			c.after = setINI(c.after, "Video", "RecompAutoSize", "auto")
+		default:
 			w, h, _ := strings.Cut(q.Resolution, "x")
-			c.after = setINI(c.before, "Video", "ScreenWidth", w)
+			c.after = setINI(c.after, "Video", "ScreenWidth", w)
 			c.after = setINI(c.after, "Video", "ScreenHeight", h)
-			c.after = setINI(c.after, "Video", "AllowHiResModes", "yes")
 			c.after = setINI(c.after, "Video", "RecompAutoSize", "manual")
 		}
 		if !bytes.Equal(c.after, c.before) {
