@@ -371,9 +371,11 @@ func (v *winWizard) browse(kind string, field uintptr) {
 	v.pickingMedia = false
 	v.message = ""
 	if err == nil {
-		v.controls[field].set(path)
 		if field == location {
+			v.setLocationText(path)
 			v.observeLocation(time.Now(), true)
+		} else {
+			v.controls[field].set(path)
 		}
 		if field == alliedPath {
 			v.captured = false
@@ -657,8 +659,10 @@ func (v *winWizard) command(id uintptr) {
 			if path == "" || v.verified.conflict != nil {
 				return
 			}
+			q := v.displayOptions(path, false)
+			q.hdRequest = opts
 			v.perform(func() error {
-				_, _, err := v.installer.update(updateRequest{Path: path, hdRequest: opts}, "api/update")
+				_, _, err := v.installer.update(q, "api/update")
 				return err
 			}, "")
 		} else {

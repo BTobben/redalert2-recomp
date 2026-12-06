@@ -392,10 +392,11 @@ async function applyUpdate(displayOnly, external = false) {
   const status = byId(displayOnly ? "display-result" : "patch-state");
   status.hidden = false;
   try {
+    const scale = byId("filter").value;
+    const display = {path:verified.path, resolution:external ? "1280x720" : byId("resolution").value,
+      scale:external || scale === verified.scale ? "" : scale, window:external ? "0" : byId("window-mode").value, external};
     if (displayOnly) {
-      const scale = byId("filter").value;
-      const result = await request("display", {path:verified.path, resolution:external ? "1280x720" : byId("resolution").value,
-        scale:external || scale === verified.scale ? "" : scale, window:external ? "0" : byId("window-mode").value, external});
+      const result = await request("display", display);
       if (external) {
         byId("filter").value = verified.scale;
       } else {
@@ -406,7 +407,7 @@ async function applyUpdate(displayOnly, external = false) {
       byId("backup-path").textContent = result.backup;
       byId("backup-info").hidden = !result.backup;
     } else {
-      const state = await request("update", {path: verified.path, ...hdOptions(hdUpdate)});
+      const state = await request("update", {...display, ...hdOptions(hdUpdate)});
       render(state);
       await refresh();
     }

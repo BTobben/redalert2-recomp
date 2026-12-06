@@ -105,13 +105,21 @@ func replaceFile(path string, data []byte, mode os.FileMode) error {
 
 // Keep the original contents in a per-operation backup before changing any file.
 func applyChanges(root string, changes []change) (string, error) {
+	return applyChangesWithBackup(root, "", changes)
+}
+
+func applyChangesWithBackup(root, backup string, changes []change) (string, error) {
 	if len(changes) == 0 {
-		return "", nil
+		return backup, nil
 	}
-	backup, err := os.MkdirTemp(root, "recomp-backup-")
-	if err != nil {
-		return "", err
+	if backup == "" {
+		var err error
+		backup, err = os.MkdirTemp(root, "recomp-backup-")
+		if err != nil {
+			return "", err
+		}
 	}
+
 	for _, c := range changes {
 		if !c.exists {
 			continue
@@ -129,7 +137,7 @@ func applyChanges(root string, changes []change) (string, error) {
 		}
 	}
 	for i, c := range changes {
-		if err = replaceFile(c.path, c.after, c.mode); err != nil {
+		if err := replaceFile(c.path, c.after, c.mode); err != nil {
 			for j := i - 1; j >= 0; j-- {
 				old := changes[j]
 				if old.exists {
@@ -245,15 +253,30 @@ type updateRequest struct {
 	External bool
 }
 
-func displayChanges(root string, q updateRequest) ([]change, error) {
-	var changes []change
+func validateDisplayOptions(q updateRequest) error {
 	if q.External && (runtime.GOOS != "windows" || q.Window != "0" || q.Resolution != "1280x720") {
-		return nil, errors.New("Invalid Windows capture preset")
+		return errors.New("Invalid Windows capture preset")
 	}
+	if !slices.Contains(resolutions, q.Resolution) {
+		return errors.New("Unknown resolution")
+	}
+	switch q.Scale {
+	case "", "sharp", "smooth", "nearest", "integer", "crt":
+	default:
+		return errors.New("Unknown filter")
+	}
+	if q.Window != "" && q.Window != "0" && q.Window != "1" {
+		return errors.New("Unknown window mode")
+	}
+	return nil
+}
+
+func displayChanges(root string, q updateRequest) ([]change, error) {
+	if err := validateDisplayOptions(q); err != nil {
+		return nil, err
+	}
+	var changes []change
 	if q.Resolution != "" || runtime.GOOS == "windows" {
-		if !slices.Contains(resolutions, q.Resolution) {
-			return nil, errors.New("Unknown resolution")
-		}
 		game := filepath.Join(root, "game")
 		entries, err := os.ReadDir(game)
 		if err != nil {
@@ -308,17 +331,9 @@ func displayChanges(root string, q updateRequest) ([]change, error) {
 		}
 		c.after = c.before
 		if q.Scale != "" {
-			switch q.Scale {
-			case "sharp", "smooth", "nearest", "integer", "crt":
-			default:
-				return nil, errors.New("Unknown filter")
-			}
 			c.after = setINI(c.after, "present", "scale", q.Scale)
 		}
 		if q.Window != "" {
-			if q.Window != "0" && q.Window != "1" {
-				return nil, errors.New("Unknown window mode")
-			}
 			c.after = setINI(c.after, "present", "fullscreen", q.Window)
 			if q.External {
 				c.after = setINI(c.after, "present", "window", "center720")
@@ -401,6 +416,10 @@ func (a *installer) update(q updateRequest, action string) (any, int, error) {
 		}
 		return map[string]string{"backup": backup}, http.StatusOK, nil
 	}
+	if err := validateDisplayOptions(q); err != nil {
+		release()
+		return nil, 0, setupError{400, err.Error()}
+	}
 	hd, err := q.hdRequest.checked()
 	if err != nil {
 		release()
@@ -416,7 +435,7 @@ func (a *installer) update(q updateRequest, action string) (any, int, error) {
 		release()
 		return nil, 0, setupError{500, err.Error()}
 	}
-	a.beginBuild(root, nil, "", release, true, backup, hd)
+	a.beginBuild(root, nil, "", release, true, backup, hd, &q)
 	state := a.state
 	state.Log = append([]string(nil), state.Log...)
 	return state, http.StatusAccepted, nil

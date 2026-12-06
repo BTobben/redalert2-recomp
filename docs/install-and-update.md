@@ -42,9 +42,13 @@ You can update directly from upstream Recomp v0.1.4 or from a fork release candi
 
 ![Completed update with the backup path and HD artwork status](screenshots/cdsetup/en/07-update-complete.webp)
 
+When you select a resolution, filter or window mode in the update wizard, Setup
+saves those choices after a successful build. **Save display settings** applies
+the same choices to a playable installation without a rebuild.
+
 ## Windows installation folder and shortcuts
 
-For a playable installation, Setup offers to create missing desktop and Start menu shortcuts. If the installation is on the desktop or in Downloads, Setup offers to copy it to your personal programs folder and switches to that copy when it is ready. You can also use **Folder and shortcuts** later without rebuilding.
+For a playable installation, Setup offers to create or repair desktop and Start menu shortcuts. If the installation is on the desktop or in Downloads, Setup offers to copy it to your personal programs folder and switches to that copy when it is ready. You can also use **Folder and shortcuts** later without rebuilding.
 
 ## Windows build recovery
 

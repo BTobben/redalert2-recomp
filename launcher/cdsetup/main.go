@@ -580,12 +580,12 @@ func (a *installer) install(request installRequest) error {
 	if err != nil {
 		return setupError{http.StatusConflict, err.Error()}
 	}
-	a.beginBuild(a.root, discs, request.Patch, release, false, "", hd)
+	a.beginBuild(a.root, discs, request.Patch, release, false, "", hd, nil)
 	return nil
 }
 
 // Caller holds a.mu and the target installation lock.
-func (a *installer) beginBuild(root string, discs []string, patch string, release func(), update bool, backup string, hd hdRequest) {
+func (a *installer) beginBuild(root string, discs []string, patch string, release func(), update bool, backup string, hd hdRequest, display *updateRequest) {
 	a.state = setupState{
 		Candidates: a.state.Candidates, Preferred: a.state.Preferred, Root: a.root, Target: root, Update: update, Backup: backup, Status: "running", Caption: "Installatie voorbereiden", StartedAt: time.Now().Unix(),
 		Log: []string{}, SourcesAvailable: a.sourcesAvailable(),
@@ -595,12 +595,23 @@ func (a *installer) beginBuild(root string, discs []string, patch string, releas
 		if err == nil && !regularFile(filepath.Join(root, gameExecutable)) {
 			err = errors.New("De build eindigde zonder een speelbare installatie.")
 		}
+		if err == nil && display != nil {
+			var settings []change
+			settings, err = displayChanges(root, *display)
+			if err == nil {
+				backup, err = applyChangesWithBackup(root, backup, settings)
+			}
+			if err != nil {
+				err = fmt.Errorf("Could not save display settings after the build. %w", err)
+			}
+		}
 		if err == nil {
 			a.prepareHD(root, hd)
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		release()
+		a.state.Backup = backup
 		a.state.SourcesAvailable = a.sourcesAvailable()
 		if err != nil {
 			a.state.Status = "error"
