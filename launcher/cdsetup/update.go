@@ -329,16 +329,19 @@ func (a *installer) updateAPI(w http.ResponseWriter, r *http.Request, action str
 		reject(w, 400, "Invalid request")
 		return
 	}
+	result, status, err := a.update(q, action)
+	replyAction(w, status, result, err)
+}
+
+func (a *installer) update(q updateRequest, action string) (any, int, error) {
 	root, err := selectedRoot(q.Path)
 	if err != nil {
-		reject(w, 400, err.Error())
-		return
+		return nil, 0, setupError{400, err.Error()}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closing || a.picking || a.state.Status == "running" {
-		reject(w, 409, "Wacht tot de huidige actie is afgerond.")
-		return
+		return nil, 0, setupError{409, "Wacht tot de huidige actie is afgerond."}
 	}
 	if action == "api/location" {
 		plan, issue := sourceChanges(a.root, root)
@@ -360,47 +363,41 @@ func (a *installer) updateAPI(w http.ResponseWriter, r *http.Request, action str
 		if issue != nil {
 			result["conflict"] = issue.Error()
 		}
-		reply(w, 200, result)
-		return
+		return result, http.StatusOK, nil
 	}
 	release, err := reserveBuild(root)
 	if err != nil {
-		reject(w, 409, err.Error())
-		return
+		return nil, 0, setupError{409, err.Error()}
 	}
 	if action == "api/display" {
 		defer release()
 		plan, err := displayChanges(root, q)
 		if err != nil {
-			reject(w, 400, err.Error())
-			return
+			return nil, 0, setupError{400, err.Error()}
 		}
 		backup, err := applyChanges(root, plan)
 		if err != nil {
-			reject(w, 500, err.Error())
-			return
+			return nil, 0, setupError{500, err.Error()}
 		}
-		reply(w, 200, map[string]string{"backup": backup})
-		return
+		return map[string]string{"backup": backup}, http.StatusOK, nil
 	}
 	hd, err := q.hdRequest.checked()
 	if err != nil {
 		release()
-		reject(w, 400, err.Error())
-		return
+		return nil, 0, setupError{400, err.Error()}
 	}
 	plan, err := sourceChanges(a.root, root)
 	if err != nil {
 		release()
-		reject(w, 409, err.Error())
-		return
+		return nil, 0, setupError{409, err.Error()}
 	}
 	backup, err := applyChanges(root, plan)
 	if err != nil {
 		release()
-		reject(w, 500, err.Error())
-		return
+		return nil, 0, setupError{500, err.Error()}
 	}
 	a.beginBuild(root, nil, "", release, true, backup, hd)
-	reply(w, 202, a.state)
+	state := a.state
+	state.Log = append([]string(nil), state.Log...)
+	return state, http.StatusAccepted, nil
 }

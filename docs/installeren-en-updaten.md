@@ -11,15 +11,15 @@ chmod +x RedAlert2-Setup-Linux
 ./RedAlert2-Setup-Linux
 ```
 
-De wizard opent lokaal in je browser. Houd die open tijdens het bouwen. Reserveer voor de eerste build circa 6 GB vrije schijfruimte en reken op 30 tot 60 minuten, afhankelijk van je pc. Onder Linux meldt de setup welke ontwikkelpakketten nog nodig zijn, zoals SDL2, SDL2_ttf, FFmpeg en de bouwtools. Windows kan om toestemming vragen om bouwtools te installeren en de officiële spelupdate toe te passen.
+Windows Setup opent een eigen venster. Op Linux opent de wizard lokaal in je browser. Houd op Linux dat tabblad open tijdens het bouwen. Reserveer voor de eerste build circa 6 GB vrije schijfruimte en reken op 30 tot 60 minuten, afhankelijk van je pc. Onder Linux meldt de setup welke ontwikkelpakketten nog nodig zijn, zoals SDL2, SDL2_ttf, FFmpeg en de bouwtools. Windows kan om toestemming vragen om bouwtools te installeren en de officiële spelupdate toe te passen.
 
 ![Hoofdmenu met Installeren en Updaten](screenshots/cdsetup/01-hoofdmenu.png)
 
 ## Nieuwe installatie
 
-1. Kies **Installeren**. Selecteer de **Allied-cd** bij CD 1 en de **Soviet-cd** bij CD 2. Gebruik **Eén cd-station?** als je fysieke cd’s in dezelfde speler wilt wisselen. Bij een MDS houd je het bijbehorende MDF-bestand in dezelfde map.
-2. Klik op **Installeren**. De setup leest de spelbestanden in, past Westwoods officiële 1.006-update toe en bouwt Recomp. Onder **Installatielog** zie je welke stap bezig is.
-3. Klik bij **Klaar om te spelen** op **Spelen**. Voor een volgende start gebruik je de snelkoppeling of het startbestand dat de setup in je Recomp-map heeft aangemaakt.
+1. Kies **Installeren**. Selecteer de **Allied-cd** bij CD 1 en de **Soviet-cd** bij CD 2. Gebruik **Allied-cd inlezen voor één cd-station** op Windows of **Eén cd-station?** op Linux als je fysieke cd’s in dezelfde speler wilt wisselen. Bij een MDS houd je het bijbehorende MDF-bestand in dezelfde map.
+2. Klik op **Installeren**. De setup leest de spelbestanden in, past Westwoods officiële 1.006-update toe en bouwt Recomp. Het Windows-venster toont het bouwlog onderaan. Op Linux open je **Installatielog**.
+3. Klik na afloop op **Spelen**. Voor een volgende start gebruik je de snelkoppeling of het startbestand dat de setup in je Recomp-map heeft aangemaakt.
 
 ![Keuze van de Allied- en Soviet-cd](screenshots/cdsetup/02-cds-kiezen.png)
 
@@ -32,9 +32,9 @@ De wizard opent lokaal in je browser. Houd die open tijdens het bouwen. Reservee
 Je kunt rechtstreeks bijwerken vanaf de originele Recomp v0.1.4 of een eerdere releasekandidaat van deze fork. De bestaande installatie van Red Alert 2 levert de spelbestanden. Op Linux bouwt Setup de 64-bit versie en neemt het de vorige beeldinstellingen over als de 64-bit versie nog geen instellingenbestand heeft.
 
 1. Sluit Red Alert 2 en pak de nieuwe ZIP uit in een eigen map. Start daar de updater.
-2. Kies **Updaten**. Selecteer de **bestaande Recomp-map** die `run_lift.py` en `game/` bevat en klik op **Locatie controleren**. Als de wizard al een map heeft gekozen, kun je die wijzigen onder **Geavanceerde instellingen → Andere map kiezen**.
+2. Kies **Updaten**. Selecteer de **bestaande Recomp-map** die `run_lift.py` en `game/` bevat en klik op **Locatie controleren**. Kies een andere map via **Bladeren** op Windows of **Geavanceerde instellingen → Andere map kiezen** op Linux.
 3. Klik bij de gevonden installatie op **Updaten**. De updater controleert de bronbestanden, maakt een back-up van de bestanden die hij vervangt en bouwt Recomp in de bestaande map. Saves en persoonlijke spelinstellingen blijven in die map staan.
-4. Wacht tot **Recomp is bijgewerkt en gebouwd** verschijnt. Start daarna het spel vanuit je bestaande installatie. Onder **Geavanceerde instellingen → Back-upmap** vind je de back-up van de vervangen bestanden.
+4. Wacht tot de build is afgerond en start het spel vanuit je bestaande installatie. Op Windows staat het back-uppad in het bouwlog. Op Linux vind je het onder **Geavanceerde instellingen → Back-upmap**.
 
 ![Bestaande Recomp-map kiezen](screenshots/cdsetup/05-updatemap-kiezen.png)
 
@@ -42,16 +42,22 @@ Je kunt rechtstreeks bijwerken vanaf de originele Recomp v0.1.4 of een eerdere r
 
 ![Update voltooid met back-up en status van het HD-pakket](screenshots/cdsetup/07-update-klaar.png)
 
+## Windows-build herstellen
+
+Setup vernieuwt de CMake-cache als de installatie is verplaatst of als je een andere pcrecomp-toolkit gebruikt. Als MSVC te weinig heapgeheugen heeft, probeert Setup het met één compilatietaak en kan het de optimalisatie verlagen voor de gegenereerde bronbestanden die de compiler noemt. Als de build alsnog stopt, toont de wizard de fout in het bouwlog. Het volledige log staat als `setup.log` in de installatiemap.
+
+Zonder opgeslagen overrides kiest de Windows-versie de slagveldresolutie op basis van het scherm, de processor en het RAM. Op een geschikte pc met minstens 1 GB toegewezen videogeheugen op de standaardadapter kiest het spel 2× voertuigweergave. Op lichtere Windows-systemen kiest het 1× met randverzachting. Je kunt beide instellingen wijzigen via F10.
+
 ## HD-artwork
 
-Na een geslaagde installatie of update bereidt de wizard het pakket uit je lokale spelbestanden voor. Een geldig bestaand pakket wordt hergebruikt. Op een geschikte losse Vulkan-GPU gebruikt de wizard Real-ESRGAN voor grote ondoorzichtige afbeeldingen. De wizard mengt het 2×-resultaat met het bronartwork om textuur en kleuren te behouden. Kleine afbeeldingen en geïndexeerde sprites worden op de CPU verwerkt. Als een GPU-resultaat de kwaliteitscontrole niet doorstaat, maakt de wizard die afbeelding opnieuw met de lokale 2×-CPU-methode. Onder **Geavanceerde instellingen → HD-artwork voorbereiden** kun je de methode kiezen of voorbereiding overslaan. Het spel laadt het resultaat uit `hd-textures/game-artwork/`.
+Na een geslaagde installatie of update bereidt de wizard het pakket uit je lokale spelbestanden voor. Een geldig bestaand pakket wordt hergebruikt. Op een geschikte losse Vulkan-GPU gebruikt de wizard Real-ESRGAN voor grote ondoorzichtige afbeeldingen. De wizard mengt het 2×-resultaat met het bronartwork om textuur en kleuren te behouden. Kleine afbeeldingen en geïndexeerde sprites worden op de CPU verwerkt. Als een GPU-resultaat de kwaliteitscontrole niet doorstaat, maakt de wizard die afbeelding opnieuw met de lokale 2×-CPU-methode. Kies de methode of sla voorbereiding over onder **HD-artwork** op Windows of **Geavanceerde instellingen → HD-artwork voorbereiden** op Linux. Het spel laadt het resultaat uit `hd-textures/game-artwork/`.
 
 Voor een nieuw spelpakket gebruikt Automatisch het lichtgewicht filter als er geen geschikte losse GPU is. Kies **Lichtgewicht filter · CPU, offline** om die methode zelf te selecteren. Het bereidt grote ondoorzichtige beelden voor met een 2×-filter dat op synthetische vormen is getraind. De 3.400 bytes aan coëfficiënten zitten in Setup. Je hebt hiervoor geen modeldownload, Python of GPU nodig. Setup kiest de bronbestanden en bewaart de uitvoer op dezelfde manier als bij de andere methodes. Kleine iconen en geïndexeerde sprites behouden hun bestaande filters.
 
 ### Beeldproeven
 
-Open **Geavanceerde instellingen → HD-artwork voorbereiden → Beeldproeven** bij Installeren of Bijwerken. Vink **Terreinproeven voorbereiden**, **Menu-artwork en contourbeeld voorbereiden** of beide aan. De wizard voert de gekozen proeven uit na een geslaagde installatie of update. Bij een speelbare installatie kun je ook **Gekozen beeldproeven nu voorbereiden** kiezen om de proeven zonder een nieuwe build uit te voeren.
+De beeldproeven staan onder **HD-artwork** op Windows en **Geavanceerde instellingen → HD-artwork voorbereiden → Beeldproeven** op Linux. Vink **Terreinproeven voorbereiden**, **Menu-artwork en contourbeeld voorbereiden** of beide aan. De wizard voert de gekozen proeven uit na een geslaagde installatie of update. Kies bij een speelbare installatie **Artwork voorbereiden** op Windows of **Gekozen beeldproeven nu voorbereiden** op Linux om de proeven zonder nieuwe build uit te voeren.
 
-De terreinproef toont een stadsweg en een zandweg naast hun 2×-CPU-versies, waaronder het lichtgewicht filter. De menuproef exporteert de originele radarillustratie, twee 2×-CPU-versies en een contourbeeld op bronresolutie voor een lokale beeldbewerker. Klik op een afbeelding voor de PNG op volledig formaat. De wizard leest je eigen spelbestanden en slaat de resultaten op in `hd-textures/visual-previews/`. Bij dezelfde bronafbeeldingen gebruikt hij eerder gecontroleerde bestanden opnieuw. De proefbeelden zijn bedoeld voor vergelijking en bewerking. De game laadt ondersteund HD-artwork uit het afzonderlijke spelpakket.
+De terreinproef toont een stadsweg en een zandweg naast hun 2×-CPU-versies, waaronder het lichtgewicht filter. De menuproef exporteert de originele radarillustratie, twee 2×-CPU-versies en een contourbeeld op bronresolutie voor een lokale beeldbewerker. Kies **Beeldproeven openen** op Windows om de map te openen. Klik op Linux op een afbeelding voor de PNG op volledig formaat. De wizard leest je eigen spelbestanden en slaat de resultaten op in `hd-textures/visual-previews/`. Bij dezelfde bronafbeeldingen gebruikt hij eerder gecontroleerde bestanden opnieuw. De proefbeelden zijn bedoeld voor vergelijking en bewerking. De game laadt ondersteund HD-artwork uit het afzonderlijke spelpakket.
 
-De screenshots tonen dezelfde wizard met voorbeeldpaden en testbestanden.
+De screenshots tonen de Linux-wizard met voorbeeldpaden en testbestanden. Op Windows beheer je je installatiemap en snelkoppelingen via **Programmamap en snelkoppelingen**.

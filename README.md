@@ -59,7 +59,8 @@ for testing the shipping machine code.
 ### Install or update Red Alert 2 from the retail CDs
 
 1. Download the Windows x64 or Linux x86-64 ZIP and extract the whole archive. [Fork releases](https://github.com/BTobben/redalert2-recomp/releases)
-2. Open `RedAlert2-Setup.exe` on Windows or `RedAlert2-Setup-Linux` on Linux.
+2. Open `RedAlert2-Setup.exe` for the native Windows wizard. On Linux, run
+   `RedAlert2-Setup-Linux` to open the local setup page in your browser.
 3. Choose **Install** for a fresh build from the English Allied and Soviet
    CDs, or **Update** to rebuild an existing Recomp installation with the
    bundled changes. Both flows prepare the local HD artwork when needed.

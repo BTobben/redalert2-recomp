@@ -65,17 +65,23 @@ function Refresh-Path {
 }
 # Run a program with its output in the log. Windows PowerShell turns a native
 # program's stderr into errors, so 'Stop' is off while it runs.
-function Exec([string[]]$cmd) {
+function Exec([string[]]$cmd, [bool]$BuildDiagnostics = $false) {
   $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   $rest = @($cmd | Select-Object -Skip 1)   # @(): a one-element slice would splat as characters
-  & $cmd[0] @rest 2>&1 | ForEach-Object { Log "$_" }
+  & $cmd[0] @rest 2>&1 | ForEach-Object {
+    $line = "$_"
+    Log $line
+    if ($BuildDiagnostics -and $line -match '^(Compiling with|Recreating the generated|MSVC ran out|Retrying with lower|CMake Error)|\b(?:fatal )?error (?:[A-Z]+[0-9]+|:)') {
+      Write-Host $line
+    }
+  }
   $code = $LASTEXITCODE
   $ErrorActionPreference = $old
   return $code
 }
-function Run($what, [string[]]$cmd) {
+function Run($what, [string[]]$cmd, [bool]$BuildDiagnostics = $false) {
   Say "  $what..."
-  $code = Exec $cmd
+  $code = Exec $cmd $BuildDiagnostics
   if ($code -ne 0) { Fail "$what failed (exit code $code)." }
 }
 
@@ -294,9 +300,7 @@ foreach ($g in $Targets) {
   Step $n "$($g.Name): building $($g.Build)\ra2.exe (10 to 30 minutes)"; $n++
   # Always: the build only compiles what changed (seconds when nothing did),
   # so a pulled fix to the host reaches ra2.exe.
-  $env:BUILD_DIR = $g.Build; $env:CMAKE_ARGS = "-DRA2_TARGET=$($g.Target)"
-  $buildCmd = Join-Path $Root 'build.cmd'
-  Run "Compiling" @('cmd', '/c', ('call "' + $buildCmd + '"'))
+  Run "Compiling" ($pyargs + @('tools/windows_build.py', $g.Build, $g.Target)) $true
 }
 
 if (($Targets | Where-Object { $_.Target -eq 'game' }) -and $env:RECOMP_LAUNCHER -ne '1' -and $env:RA2_HD_METHOD -ne 'off') {

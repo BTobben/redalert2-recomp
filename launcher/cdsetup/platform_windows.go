@@ -27,20 +27,8 @@ func powerShell() string {
 	return filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`)
 }
 
-func openBrowser(url string) error {
-	for _, dir := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
-		if dir == "" {
-			continue
-		}
-		for _, browser := range []string{`Microsoft\Edge\Application\msedge.exe`, `Google\Chrome\Application\chrome.exe`} {
-			if path := filepath.Join(dir, browser); regularFile(path) {
-				if detached(exec.Command(path, "--app="+url)) == nil {
-					return nil
-				}
-			}
-		}
-	}
-	return detached(exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "rundll32.exe"), "url.dll,FileProtocolHandler", url))
+func openBrowser(string) error {
+	return errors.New("Windows Setup uses its own window.")
 }
 
 func showStartupError(message string) {
@@ -51,46 +39,10 @@ func showStartupError(message string) {
 }
 
 func pickMedia(ctx context.Context, kind string, english bool) (string, error) {
-	script := `
-[Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
-Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object Windows.Forms.Form
-$owner.TopMost = $true
-$owner.ShowInTaskbar = $false
-$owner.Opacity = 0
-$owner.Show()
-`
-	if kind == "folder" || kind == "installation" || kind == "hd-source" {
-		script += `
-$dialog = New-Object Windows.Forms.FolderBrowserDialog
-$dialog.Description = @@TITLE@@
-$dialog.ShowNewFolderButton = $false
-if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::WriteLine($dialog.SelectedPath) }
-`
-	} else {
-		script += `
-$dialog = New-Object Windows.Forms.OpenFileDialog
-$dialog.Title = @@TITLE@@
-$dialog.Filter = 'Disc images (*.iso;*.mdf;*.mds)|*.iso;*.mdf;*.mds'
-$dialog.CheckFileExists = $true
-if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::WriteLine($dialog.FileName) }
-`
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	script = strings.ReplaceAll(script, "@@TITLE@@", psQuote(pickerTitle(kind, english)))
-	if kind == "patch" {
-		script = strings.ReplaceAll(script, "Disc images (*.iso;*.mdf;*.mds)|*.iso;*.mdf;*.mds", "Westwood 1.006 (*.exe)|*.exe")
-	}
-	script += "\n$dialog.Dispose()\n$owner.Dispose()"
-	cmd := exec.CommandContext(ctx, powerShell(), "-NoProfile", "-STA", "-EncodedCommand", encodePowerShell("$ErrorActionPreference = 'Stop'\n"+script))
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-	out, err := cmd.Output()
-	if err != nil {
-		return "", errors.New("De bestandskiezer kon niet openen. Vul het volledige pad in.")
-	}
-	if len(out) == 0 {
-		return "", errCancelled
-	}
-	return strings.TrimRight(string(out), "\r\n"), nil
+	return pickWindowsMedia(0, kind, english)
 }
 
 func reserveBuild(root string) (func(), error) {
@@ -185,4 +137,11 @@ func openVulkan() (func(string) uintptr, func()) {
 		}
 		return proc.Addr()
 	}, func() { _ = lib.Release() }
+}
+
+func runFrontend(a *installer, noBrowser bool) error {
+	if noBrowser {
+		return runBrowser(a, true)
+	}
+	return runWindowsWizard(a)
 }

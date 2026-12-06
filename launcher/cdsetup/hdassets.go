@@ -713,45 +713,46 @@ func prepareArtwork(root string, q hdRequest, progress func(string)) (output str
 }
 
 func (a *installer) startHDAssets(w http.ResponseWriter, r *http.Request) {
-	var q struct {
-		Path string
-		hdRequest
-	}
+	var q artworkRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&q); err != nil {
 		reject(w, 400, "De PNG-map kon niet worden gelezen.")
 		return
 	}
+	err := a.startArtwork(q)
+	replyAction(w, http.StatusAccepted, a.snapshotState(), err)
+}
+
+type artworkRequest struct {
+	Path string
+	hdRequest
+}
+
+func (a *installer) startArtwork(q artworkRequest) error {
 	hd, err := q.hdRequest.checked()
 	if err != nil {
-		reject(w, 400, err.Error())
-		return
+		return setupError{400, err.Error()}
 	}
 	if hd.HDMethod == "off" && !hd.HDTerrain && !hd.HDMenu {
-		reject(w, 400, "Kies HD-artwork of een beeldproef.")
-		return
+		return setupError{400, "Kies HD-artwork of een beeldproef."}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closing || a.picking || a.state.Status == "running" {
-		reject(w, 409, "Wacht tot de huidige actie is afgerond.")
-		return
+		return setupError{409, "Wacht tot de huidige actie is afgerond."}
 	}
 	root := a.root
 	if q.Path != "" {
 		root, err = selectedRoot(q.Path)
 		if err != nil {
-			reject(w, 400, err.Error())
-			return
+			return setupError{400, err.Error()}
 		}
 	}
 	if !regularFile(hostPath(root)) {
-		reject(w, 409, "Rond eerst de installatie af.")
-		return
+		return setupError{409, "Rond eerst de installatie af."}
 	}
 	release, err := reserveBuild(root)
 	if err != nil {
-		reject(w, 409, err.Error())
-		return
+		return setupError{409, err.Error()}
 	}
 	a.state.Target, a.state.Update = root, q.Path != ""
 	a.state.HDOnly, a.state.HDOutput, a.state.HDError, a.state.HDFallback, a.state.HDReused = true, "", "", false, false
@@ -770,5 +771,5 @@ func (a *installer) startHDAssets(w http.ResponseWriter, r *http.Request) {
 		release()
 		a.state.Status, a.state.Ready = "done", a.canPlay()
 	}()
-	reply(w, 202, a.state)
+	return nil
 }

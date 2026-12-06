@@ -934,6 +934,31 @@ static void set_game_resolution(int w, int h) {
     fprintf(stderr, "[present] game resolution %dx%d\n", w, h);
 }
 
+static int modest_system(void) {
+    SYSTEM_INFO cpu; GetSystemInfo(&cpu);
+    MEMORYSTATUSEX mem = {0}; mem.dwLength = sizeof mem;
+    return cpu.dwNumberOfProcessors <= 2 ||
+           (GlobalMemoryStatusEx(&mem) && mem.ullTotalPhys <= 4096ULL*1024*1024);
+}
+
+/* The presenter uses the default DXGI adapter. Shared system memory alone is
+ * insufficient to select the more expensive 2x vehicle overlay by default. */
+static int default_hd_voxels(void) {
+    if (modest_system()) return 0;
+    IDXGIFactory *factory = NULL;
+    if (FAILED(CreateDXGIFactory(&IID_IDXGIFactory, (void **)&factory))) return 0;
+    IDXGIAdapter *adapter = NULL;
+    DXGI_ADAPTER_DESC desc = {0};
+    int hd = 0;
+    if (SUCCEEDED(IDXGIFactory_EnumAdapters(factory, 0, &adapter))) {
+        if (SUCCEEDED(IDXGIAdapter_GetDesc(adapter, &desc)))
+            hd = desc.DedicatedVideoMemory >= 1024ULL*1024*1024;
+        IDXGIAdapter_Release(adapter);
+    }
+    IDXGIFactory_Release(factory);
+    return hd;
+}
+
 /* Read the physical mode of the monitor used by the presenter's window. */
 static void auto_resolution(HWND window) {
     char path[MAX_PATH], last[32];
@@ -955,11 +980,8 @@ static void auto_resolution(HWND window) {
     MONITORINFOEXA info = {0}; info.cbSize = sizeof info;
     DEVMODEA dm = {0}; dm.dmSize = sizeof dm;
     if (!GetMonitorInfoA(mon, (MONITORINFO *)&info) || !EnumDisplaySettingsA(info.szDevice, ENUM_CURRENT_SETTINGS, &dm)) return;
-    SYSTEM_INFO cpu; GetSystemInfo(&cpu);
-    MEMORYSTATUSEX mem = {0}; mem.dwLength = sizeof mem;
-    int modest = cpu.dwNumberOfProcessors <= 2 || (GlobalMemoryStatusEx(&mem) && mem.ullTotalPhys <= 4096ULL*1024*1024);
     int rw, rh;
-    if (!recommended_resolution(dm.dmPelsWidth, dm.dmPelsHeight, modest, &rw, &rh)) return;
+    if (!recommended_resolution(dm.dmPelsWidth, dm.dmPelsHeight, modest_system(), &rw, &rh)) return;
     rw = ui_game_w(rw, rh);
     char size[32]; snprintf(size, sizeof size, "%dx%d", rw, rh);
     if (w != rw || h != rh || strcmp(last, size)) store_resolution(path, rw, rh, 1);
@@ -1578,11 +1600,16 @@ void present_start(int mode, int fullscreen) {
     }
     if (fullscreen < 0) fullscreen = GetPrivateProfileIntA("present", "fullscreen", 1, g_ini);
     if (!ra2_vox_hd_on) {                   /* --hd-voxels forces it; the ini holds 0 off, 2/3 scale */
-        int hv = GetPrivateProfileIntA("present", hdvox_key(), host_under_wine() ? 0 : 2, g_ini);
+        int hv = (int)GetPrivateProfileIntA("present", hdvox_key(), -1, g_ini);
+        int smooth = 0;
+        if (hv == -1) {
+            hv = host_under_wine() ? 0 : 2;
+            smooth = hv != 0 && !default_hd_voxels();
+        }
         if (hv == 1) hv = 2;                /* legacy on = 2x */
         ra2_vox_hd_show = hv > 0;
         if (hv >= 2) ra2_vox_set_scale(hv);
-        ra2_vox_aa = ra2_vox_hd_show && GetPrivateProfileIntA("present", "hdvox_aa", 0, g_ini);
+        ra2_vox_aa = ra2_vox_hd_show && GetPrivateProfileIntA("present", "hdvox_aa", smooth, g_ini);
     }
     ra2_vox_hd_on = 1;                      /* on or off, F10 can switch them on (hdvox.h) */
     {

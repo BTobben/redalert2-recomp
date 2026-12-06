@@ -112,6 +112,20 @@ func run(noBrowser bool) error {
 	if err != nil {
 		return err
 	}
+	scratch, err := os.MkdirTemp("", "ra2-cd-setup-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	a := &installer{root: root, scratch: scratch, stop: make(chan struct{})}
+	a.state = setupState{
+		Candidates: installCandidates(root), Preferred: preferredInstall(), Root: root, Status: "idle", Log: []string{},
+		Ready: a.canPlay(), SourcesAvailable: a.sourcesAvailable(),
+	}
+	return runFrontend(a, noBrowser)
+}
+
+func runBrowser(a *installer, noBrowser bool) error {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -125,16 +139,6 @@ func run(noBrowser bool) error {
 	}
 	prefix := "/" + hex.EncodeToString(token[:]) + "/"
 	origin := "http://" + listener.Addr().String()
-	scratch, err := os.MkdirTemp("", "ra2-cd-setup-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(scratch)
-	a := &installer{root: root, scratch: scratch, stop: make(chan struct{})}
-	a.state = setupState{
-		Candidates: installCandidates(root), Preferred: preferredInstall(), Root: root, Status: "idle", Log: []string{},
-		Ready: a.canPlay(), SourcesAvailable: a.sourcesAvailable(),
-	}
 	assets, err := fs.Sub(content, "ui")
 	if err != nil {
 		return err
@@ -190,6 +194,53 @@ func run(noBrowser bool) error {
 		return err
 	}
 	<-shutdownDone
+	return nil
+}
+
+// Read a stable snapshot while a build or artwork job publishes updates.
+func (a *installer) snapshotState() setupState {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	state := a.state
+	state.Log = append([]string(nil), state.Log...)
+	return state
+}
+
+type setupError struct {
+	code    int
+	message string
+}
+
+func (e setupError) Error() string { return e.message }
+
+func replyAction(w http.ResponseWriter, status int, result any, err error) {
+	if err != nil {
+		var issue setupError
+		if errors.As(err, &issue) {
+			reject(w, issue.code, issue.message)
+		} else {
+			reject(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	if status == http.StatusNoContent {
+		w.WriteHeader(status)
+	} else {
+		reply(w, status, result)
+	}
+}
+
+func (a *installer) play(root string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closing || a.picking || a.state.Status == "running" || !regularFile(hostPath(root)) {
+		return setupError{409, "Rond eerst de installatie af."}
+	}
+	cmd := exec.Command(hostPath(root), "--run")
+	cmd.Dir = root
+	if err := detached(cmd); err != nil {
+		return fmt.Errorf("Red Alert 2 kon niet starten: %w", err)
+	}
 	return nil
 }
 
@@ -308,20 +359,11 @@ func (a *installer) api(w http.ResponseWriter, r *http.Request, path string) {
 	case "api/build":
 		a.startBuild(w, r)
 	case "api/play":
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if a.closing || a.state.Status == "running" || !a.state.Ready || !a.canPlay() {
+		if !a.canPlay() {
 			reject(w, http.StatusConflict, "Rond eerst de installatie af.")
 			return
 		}
-		cmd := exec.Command(filepath.Join(a.root, gameExecutable), "--run")
-		cmd.Dir = a.root
-		if err := cmd.Start(); err != nil {
-			reject(w, http.StatusInternalServerError, "Red Alert 2 kon niet starten: "+err.Error())
-			return
-		}
-		go func() { _ = cmd.Wait() }()
-		w.WriteHeader(http.StatusNoContent)
+		replyAction(w, http.StatusNoContent, nil, a.play(a.root))
 	case "api/close":
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -362,23 +404,27 @@ func validateMedia(path string) (string, error) {
 
 // Copy a mounted Allied disc so one optical drive can supply both discs.
 func (a *installer) capture(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		Path string `json:"path"`
-	}
+	var request captureRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&request); err != nil {
 		reject(w, http.StatusBadRequest, "Kies het station met de Allied-cd.")
 		return
 	}
-	path, err := validateMedia(request.Path)
+	replyAction(w, http.StatusNoContent, nil, a.captureAllied(request.Path))
+}
+
+type captureRequest struct {
+	Path string `json:"path"`
+}
+
+func (a *installer) captureAllied(source string) error {
+	path, err := validateMedia(source)
 	if err != nil {
-		reject(w, http.StatusBadRequest, "Kies het station met de Allied-cd.")
-		return
+		return setupError{http.StatusBadRequest, "Kies het station met de Allied-cd."}
 	}
 	a.mu.Lock()
 	if a.closing || a.picking || a.state.Status == "running" {
 		a.mu.Unlock()
-		reject(w, http.StatusConflict, "Wacht tot de huidige actie is afgerond.")
-		return
+		return setupError{http.StatusConflict, "Wacht tot de huidige actie is afgerond."}
 	}
 	a.picking = true
 	a.mu.Unlock()
@@ -388,14 +434,13 @@ func (a *installer) capture(w http.ResponseWriter, r *http.Request) {
 	defer a.mu.Unlock()
 	a.picking = false
 	if err != nil {
-		reject(w, http.StatusBadRequest, err.Error())
-		return
+		return setupError{http.StatusBadRequest, err.Error()}
 	}
 	if a.snapshot != "" {
 		_ = os.RemoveAll(a.snapshot)
 	}
 	a.snapshot = snapshot
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func captureDisc(root, scratch string) (string, error) {
@@ -474,40 +519,43 @@ func copyMediaFile(source, target string) error {
 }
 
 func (a *installer) startBuild(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		Discs       [2]string `json:"discs"`
-		Reuse       bool      `json:"reuse"`
-		UseSnapshot bool      `json:"useSnapshot"`
-		Patch       string    `json:"patch"`
-		hdRequest
-	}
+	var request installRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&request); err != nil {
 		reject(w, http.StatusBadRequest, "De cd-keuze kon niet worden gelezen.")
 		return
 	}
+	err := a.install(request)
+	replyAction(w, http.StatusAccepted, a.snapshotState(), err)
+}
+
+type installRequest struct {
+	Discs       [2]string `json:"discs"`
+	Reuse       bool      `json:"reuse"`
+	UseSnapshot bool      `json:"useSnapshot"`
+	Patch       string    `json:"patch"`
+	hdRequest
+}
+
+func (a *installer) install(request installRequest) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closing || a.picking || a.state.Status == "running" {
-		reject(w, http.StatusConflict, "Wacht tot de huidige actie is afgerond.")
-		return
+		return setupError{http.StatusConflict, "Wacht tot de huidige actie is afgerond."}
 	}
 	var discs []string
 	if request.Patch != "" && !request.Reuse {
 		if !filepath.IsAbs(request.Patch) || !strings.EqualFold(filepath.Ext(request.Patch), ".exe") || !regularFile(request.Patch) {
-			reject(w, http.StatusBadRequest, "Kies het officiële Engelstalige 1.006-updatebestand.")
-			return
+			return setupError{http.StatusBadRequest, "Kies het officiële Engelstalige 1.006-updatebestand."}
 		}
 	}
 	if request.Reuse {
 		if !a.sourcesAvailable() {
-			reject(w, http.StatusConflict, "Kies de twee cd’s om de installatie te beginnen.")
-			return
+			return setupError{http.StatusConflict, "Kies de twee cd’s om de installatie te beginnen."}
 		}
 	} else {
 		if request.UseSnapshot {
 			if a.snapshot == "" {
-				reject(w, http.StatusBadRequest, "Lees eerst de Allied-cd in.")
-				return
+				return setupError{http.StatusBadRequest, "Lees eerst de Allied-cd in."}
 			}
 			request.Discs[0] = a.snapshot
 		}
@@ -515,29 +563,25 @@ func (a *installer) startBuild(w http.ResponseWriter, r *http.Request) {
 		for i, path := range request.Discs {
 			path, err := validateMedia(path)
 			if err != nil {
-				reject(w, http.StatusBadRequest, fmt.Sprintf("Cd %d: %s.", i+1, err))
-				return
+				return setupError{http.StatusBadRequest, fmt.Sprintf("Cd %d: %s.", i+1, err)}
 			}
 			discs = append(discs, path)
 			infos[i], _ = os.Stat(path)
 		}
 		if infos[0] != nil && infos[1] != nil && os.SameFile(infos[0], infos[1]) {
-			reject(w, http.StatusBadRequest, "Kies voor elke cd een eigen bron.")
-			return
+			return setupError{http.StatusBadRequest, "Kies voor elke cd een eigen bron."}
 		}
 	}
 	hd, err := request.hdRequest.checked()
 	if err != nil {
-		reject(w, http.StatusBadRequest, err.Error())
-		return
+		return setupError{http.StatusBadRequest, err.Error()}
 	}
 	release, err := reserveBuild(a.root)
 	if err != nil {
-		reject(w, http.StatusConflict, err.Error())
-		return
+		return setupError{http.StatusConflict, err.Error()}
 	}
 	a.beginBuild(a.root, discs, request.Patch, release, false, "", hd)
-	reply(w, http.StatusAccepted, a.state)
+	return nil
 }
 
 // Caller holds a.mu and the target installation lock.

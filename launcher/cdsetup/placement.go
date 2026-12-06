@@ -141,60 +141,60 @@ func copyInstallFile(src, dst string) error {
 }
 
 func (a *installer) place(w http.ResponseWriter, r *http.Request) {
-	var choice struct {
-		Path                    string
-		Relocate, Desktop, Menu bool
-	}
+	var choice placementRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&choice); err != nil {
 		reject(w, 400, "Invalid request")
 		return
 	}
+	result, err := a.placeInstallation(r.Context(), choice)
+	replyAction(w, http.StatusOK, result, err)
+}
+
+type placementRequest struct {
+	Path                    string
+	Relocate, Desktop, Menu bool
+}
+
+func (a *installer) placeInstallation(ctx context.Context, choice placementRequest) (map[string]string, error) {
 	root, err := selectedRoot(choice.Path)
 	if err != nil {
-		reject(w, 400, err.Error())
-		return
+		return nil, setupError{400, err.Error()}
 	}
 	a.mu.Lock()
 	if a.picking || a.closing || a.state.Status == "running" {
 		a.mu.Unlock()
-		reject(w, 409, "Wacht tot de huidige actie is afgerond.")
-		return
+		return nil, setupError{409, "Wacht tot de huidige actie is afgerond."}
 	}
 	a.picking = true
 	a.mu.Unlock()
 	defer func() { a.mu.Lock(); a.picking = false; a.mu.Unlock() }()
 	plan, err := inspectPlacement(root)
 	if err != nil && (plan == nil || !choice.Relocate || choice.Desktop || choice.Menu) {
-		reject(w, 500, err.Error())
-		return
+		return nil, setupError{500, err.Error()}
 	}
 	if plan == nil {
-		reject(w, 400, "Windows only")
-		return
+		return nil, setupError{400, "Windows only"}
 	}
 	target := root
 	if choice.Relocate {
 		if plan.Destination == "" || plan.Existing {
-			reject(w, 409, "De doelmap is al in gebruik.")
-			return
+			return nil, setupError{409, "De doelmap is al in gebruik."}
 		}
 		release, err := reserveBuild(root)
 		if err != nil {
-			reject(w, 409, err.Error())
-			return
+			return nil, setupError{409, err.Error()}
 		}
 		defer release()
 		target = plan.Destination
-		if err = copyInstallation(r.Context(), root, target); err != nil {
-			reject(w, 409, err.Error())
-			return
+		if err = copyInstallation(ctx, root, target); err != nil {
+			return nil, setupError{409, err.Error()}
 		}
 	}
 	result := map[string]string{"path": target}
 	if err = installLinks(root, target, choice.Desktop, choice.Menu); err != nil {
 		result["warning"] = err.Error()
 	}
-	reply(w, 200, result)
+	return result, nil
 }
 
 // Inspect typical ZIP extraction names, including the double folder produced by

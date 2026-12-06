@@ -121,3 +121,5 @@ func openVulkan() (func(string) uintptr, func()) {
 		return address
 	}, func() { _ = purego.Dlclose(lib) }
 }
+
+func runFrontend(a *installer, noBrowser bool) error { return runBrowser(a, noBrowser) }
