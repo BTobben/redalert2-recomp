@@ -238,7 +238,7 @@ byId("candidates").addEventListener("change", event => {
 const locationField = byId("location");
 const updateStatus = byId("update-status");
 let verified = null;
-const displayFields = ["resolution", "filter", "window-mode"];
+const displayFields = ["resolution", "supersampling", "filter", "window-mode"];
 function clearLocation() {
   verified = null;
   byId("update-form").hidden = false;
@@ -394,6 +394,7 @@ async function applyUpdate(displayOnly, external = false) {
   try {
     const scale = byId("filter").value;
     const display = {path:verified.path, resolution:external ? "1280x720" : byId("resolution").value,
+      supersampling:external ? "" : byId("supersampling").value,
       scale:external || scale === verified.scale ? "" : scale, window:external ? "0" : byId("window-mode").value, external};
     if (displayOnly) {
       const result = await request("display", display);
@@ -402,7 +403,7 @@ async function applyUpdate(displayOnly, external = false) {
       } else {
         verified.scale = scale;
       }
-      byId("resolution").value = byId("window-mode").value = "";
+      byId("resolution").value = byId("supersampling").value = byId("window-mode").value = "";
       setLabel(status, external ? "Het venster is voorbereid. Open Lossless Scaling om je spelprofiel te kiezen." : "Beeldinstellingen opgeslagen. Start het spel opnieuw.");
       byId("backup-path").textContent = result.backup;
       byId("backup-info").hidden = !result.backup;
@@ -454,7 +455,7 @@ function synchronize() {
   byId("apply-update").disabled = block || !verified || Boolean(verified.conflict);
   byId("display-options").disabled = block;
   byId("external-scale").disabled = block;
-  byId("save-display").disabled = block || !verified || !(byId("resolution").value || byId("window-mode").value || byId("filter").value !== verified.scale);
+  byId("save-display").disabled = block || !verified || !(byId("resolution").value || byId("supersampling").value || byId("window-mode").value || byId("filter").value !== verified.scale);
   play.hidden = !ready;
   play.disabled = busy;
   for (const view of hdViews) {

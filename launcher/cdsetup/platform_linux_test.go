@@ -51,7 +51,7 @@ func TestUpdateSavesSelectedDisplayOptionsAfterBuild(t *testing.T) {
 	release := make(chan struct{})
 	a := &installer{root: root}
 	a.beginBuild(root, nil, "", func() { close(release) }, true, backup, hdRequest{HDMethod: "off"},
-		&updateRequest{Resolution: "1280x800", Scale: "smooth", Window: "0"})
+		&updateRequest{Resolution: "1280x800", Supersampling: "4", Scale: "smooth", Window: "0"})
 	select {
 	case <-release:
 	case <-time.After(5 * time.Second):
@@ -64,7 +64,7 @@ func TestUpdateSavesSelectedDisplayOptionsAfterBuild(t *testing.T) {
 	want := map[string]string{
 		settings:                                 "ScreenWidth=1280\nScreenHeight=800",
 		filepath.Join(backup, "game", "RA2.INI"): old,
-		filepath.Join(root, "build-linux64-game", "ra2.ini"): "scale=smooth\nfullscreen=0",
+		filepath.Join(root, "build-linux64-game", "ra2.ini"): "scale=smooth\nsupersampling=4\nfullscreen=0",
 	}
 	for path, match := range want {
 		if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), match) {

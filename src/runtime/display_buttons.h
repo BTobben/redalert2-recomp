@@ -3,8 +3,9 @@
 #include <stdio.h>
 #include "battle_zoom.h"
 #include "resolutions.h"
+#include "supersampling.h"
 
-enum { DISPLAY_FILTER = 32001, DISPLAY_UI_SCALE, DISPLAY_VOXELS, DISPLAY_RESOLUTION };
+enum { DISPLAY_FILTER = 32001, DISPLAY_UI_SCALE, DISPLAY_VOXELS, DISPLAY_RESOLUTION, DISPLAY_SAMPLING = 32006 };
 enum { FILTER_CHOICES = 5, VOXEL_CHOICES = 4 };
 enum { WW_COMBO_APPEND = 0x4BC, COMBO_GET_SELECTION = 0x147, COMBO_SET_SELECTION = 0x14E };
 enum { DISPLAY_MAIN_DIALOG = 0xD5, DISPLAY_BATTLE_DIALOG = 0xBBB };
@@ -27,6 +28,9 @@ void ra2_set_display_voxels(int index);
 int ra2_display_live(void);
 int ra2_display_resolution(void);
 void ra2_set_display_resolution(int index);
+int ra2_display_sampling_supported(void);
+int ra2_display_sampling(void);
+void ra2_set_display_sampling(int index);
 
 static int display_dialog(unsigned id) {
     return id == DISPLAY_MAIN_DIALOG || id == DISPLAY_BATTLE_DIALOG;
@@ -43,6 +47,7 @@ static void display_init(display_window h) {
     if (ra2_display_ui_scaling()) display_create(h,DISPLAY_UI_SCALE);
     display_create(h,DISPLAY_VOXELS);
     if (battle_controls && ra2_display_live()) display_create(h,DISPLAY_RESOLUTION);
+    if (ra2_display_sampling_supported()) display_create(h,DISPLAY_SAMPLING);
 }
 
 /* Stock labels have duplicate IDs. Move everything in the three sections
@@ -66,6 +71,7 @@ static void display_layout(display_window h, unsigned id) {
     display_window ui = display_child(h,DISPLAY_UI_SCALE);
     display_window voxels = display_child(h,DISPLAY_VOXELS);
     display_window resolution = display_child(h,DISPLAY_RESOLUTION);
+    display_window sampling = display_child(h,DISPLAY_SAMPLING);
     if (!filter || !voxels) return;
 
     int main_options = id == DISPLAY_MAIN_DIALOG;
@@ -76,7 +82,13 @@ static void display_layout(display_window h, unsigned id) {
     int y = anchor.y + anchor.h - base.y + (main_options ? 5 : 14);
     int second_x = main_options ? display_bounds(display_child(h,1773)).x - base.x
                                 : x + width + 18;
-    if (main_options) display_make_room(h,base,base.x + second_x + width + 60);
+    if (main_options) {
+        display_make_room(h,base,base.x + second_x + width + 60);
+        /* There are two free columns below the original display controls. */
+        if (sampling) display_position(sampling,(display_rect){second_x,y+29,width,148});
+    } else if (sampling) {
+        display_position(sampling,(display_rect){second_x,y+58,width,148});
+    }
     display_position(filter,(display_rect){x,y,width,148});
     if (ui) display_position(ui,(display_rect){second_x,y,width,180});
 
@@ -92,6 +104,10 @@ static void display_layout(display_window h, unsigned id) {
         for (int i = 0; i < RA2_UI_SCALE_CHOICES; ++i) display_add_choice(ui,battle_ui_options[i].label);
         display_combo_message(ui,COMBO_SET_SELECTION,ra2_display_ui_scale());
     }
+    if (sampling) {
+        for (int i = 0; i < RENDER_SAMPLE_CHOICES; ++i) display_add_choice(sampling,render_sample_labels[i]);
+        display_combo_message(sampling,COMBO_SET_SELECTION,ra2_display_sampling());
+    }
     static const char *const voxel_modes[VOXEL_CHOICES] = {
         "HD vehicles: Off", "HD vehicles: 2x", "HD vehicles: 3x", "HD vehicles: Smooth 1x"
     };
@@ -100,7 +116,6 @@ static void display_layout(display_window h, unsigned id) {
         display_add_choice(resolution,"Resolution: Current");
         display_add_choice(resolution,"Resolution: Auto");
         display_add_choice(resolution,"Resolution: This display");
-        display_add_choice(resolution,"Resolution: Supersample");
         for (int i = 0; i < NRES; ++i) {
             char label[40];
             snprintf(label,sizeof label,"Resolution: %d x %d",k_res[i][0],k_res[i][1]);
@@ -114,14 +129,16 @@ static void display_layout(display_window h, unsigned id) {
 
 static int display_command(display_window h, unsigned command, display_window source) {
     unsigned id = command & 0xffff;
-    if (id < DISPLAY_FILTER || id > DISPLAY_RESOLUTION ||
-        !source || source != display_child(h,id)) return 0;
+    if ((id < DISPLAY_FILTER || id > DISPLAY_RESOLUTION) && id != DISPLAY_SAMPLING) return 0;
+    if (!source || source != display_child(h,id)) return 0;
     if (command >> 16 == 1) { /* CBN_SELCHANGE */
         int index = display_combo_message(source,COMBO_GET_SELECTION,0);
         if (id == DISPLAY_FILTER && index >= 0 && index < FILTER_CHOICES) ra2_set_display_filter(index);
         if (id == DISPLAY_UI_SCALE && index >= 0 && index < RA2_UI_SCALE_CHOICES)
             ra2_set_display_ui_scale(index);
         if (id == DISPLAY_VOXELS && index >= 0 && index < VOXEL_CHOICES) ra2_set_display_voxels(index);
+        if (id == DISPLAY_SAMPLING && index >= 0 && index < RENDER_SAMPLE_CHOICES)
+            ra2_set_display_sampling(index);
         if (id == DISPLAY_RESOLUTION) {
             if (index > 0 && index < NRES + RES_PRESET_START) ra2_set_display_resolution(index);
             display_combo_message(source,COMBO_SET_SELECTION,ra2_display_resolution());

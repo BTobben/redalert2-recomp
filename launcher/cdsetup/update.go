@@ -242,13 +242,16 @@ func activeScale(root string) string {
 
 // Keep the game and both setup frontends in sync with src/runtime/resolutions.h.
 var resolutions = []string{
-	"", "auto", "native", "supersample", "800x600", "1024x768", "1200x800", "1280x720", "1280x800", "1366x768",
+	"", "auto", "native", "800x600", "1024x768", "1200x800", "1280x720", "1280x800", "1366x768",
 	"1440x900", "1440x960", "1600x900", "1620x1080", "1680x1050", "1720x720", "1920x1080", "1920x1200",
 	"1920x1280", "2256x1504", "2560x1080", "2560x1440", "2560x1600", "2736x1824", "3440x1440", "3840x1600", "3840x2160",
 }
 
+var samplingLevels = []string{"", "1", "2", "4", "8"}
+
 type updateRequest struct {
 	Path, Resolution, Scale, Window string
+	Supersampling                   string
 	hdRequest
 	External bool
 }
@@ -257,8 +260,11 @@ func validateDisplayOptions(q updateRequest) error {
 	if q.External && (runtime.GOOS != "windows" || q.Window != "0" || q.Resolution != "1280x720") {
 		return errors.New("Invalid Windows capture preset")
 	}
-	if !slices.Contains(resolutions, q.Resolution) {
+	if !slices.Contains(resolutions, q.Resolution) && q.Resolution != "supersample" {
 		return errors.New("Unknown resolution")
+	}
+	if !slices.Contains(samplingLevels, q.Supersampling) {
+		return errors.New("Unknown supersampling level")
 	}
 	switch q.Scale {
 	case "", "sharp", "smooth", "nearest", "integer", "crt":
@@ -317,7 +323,7 @@ func displayChanges(root string, q updateRequest) ([]change, error) {
 			changes = append(changes, c)
 		}
 	}
-	if q.Scale != "" || q.Window != "" {
+	if q.Scale != "" || q.Window != "" || q.Supersampling != "" {
 		host := hostPath(root)
 		if !regularFile(host) {
 			return nil, errors.New("Bouw Recomp eerst om de beeldmodus te kiezen.")
@@ -332,6 +338,9 @@ func displayChanges(root string, q updateRequest) ([]change, error) {
 		c.after = c.before
 		if q.Scale != "" {
 			c.after = setINI(c.after, "present", "scale", q.Scale)
+		}
+		if q.Supersampling != "" {
+			c.after = setINI(c.after, "present", "supersampling", q.Supersampling)
 		}
 		if q.Window != "" {
 			c.after = setINI(c.after, "present", "fullscreen", q.Window)

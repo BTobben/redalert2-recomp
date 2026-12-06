@@ -335,8 +335,8 @@ latest game image. Rendering cannot advance the simulation.
 This mode is experimental. It needs an accelerated SDL renderer and SDL 2.0.18
 or newer. Teleports, cuts and movement without a reliable match may still jump.
 The frame history typically adds about one to two source-frame intervals of
-visual latency. Run
-without `--motion` for the regular presenter.
+visual latency. Linux uses the accelerated presenter by default for Red Alert 2
+when the renderer supports it. Use `--no-motion` to select the regular presenter.
 
 For performance tests, `--motion-fps 200` replaces display sync with a 200 fps
 cap. `RA2_MOTION_TRACE=1` reports drawing calls, captured source pictures and
@@ -353,6 +353,12 @@ coordinates of the visible map and HUD.
 Under **Customize Keyboard → Interface**, select **Zoom In** or **Zoom Out**
 to rebind the map zoom keys on either platform. With menus open, the wheel
 navigates lists and drop-downs.
+
+**Supersampling** is a separate battlefield setting at 1×, 2×, 4× or 8×.
+The extra samples are taken within each output pixel from the available scene
+textures. The selected game resolution, camera zoom, HUD layout and pointer
+mapping retain their own settings. 1× keeps the selected image filter's
+normal path. Resolutions larger than the display still fit in the picture.
 
 Smooth scaling on Linux averages multiple samples from local HD sprites and vehicles
 at the original pixel density. Windows can use this sampling when the selected

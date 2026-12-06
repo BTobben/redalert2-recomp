@@ -21,6 +21,7 @@
 #include "recomp_target.h"
 #include "resolutions.h"
 #include "battle_zoom.h"
+#include "supersampling.h"
 #include "hdvox.h"
 #include "mods.h"
 #if defined(RA2_TARGET_GAME) && defined(__linux__) && !defined(__EMSCRIPTEN__)
@@ -36,6 +37,19 @@ static SDL_atomic_t zoom_percent = {150};
 int menu_zoom(void) { return SDL_AtomicGet(&zoom_percent); }
 void menu_load_zoom(int p) { if (p >= 100 && p <= 200 && p % 25 == 0) SDL_AtomicSet(&zoom_percent, p); }
 static SDL_atomic_t ui_reference;
+static SDL_atomic_t display_samples;
+
+int ra2_display_sampling_supported(void) {
+#if RA2_ZOOM_INPUT
+    return ra2_screen_motion_active();
+#else
+    return 0;
+#endif
+}
+int ra2_display_sampling(void) { return render_sample_index(SDL_AtomicGet(&display_samples)); }
+int menu_samples(void) { return 1 << ra2_display_sampling(); }
+void menu_load_samples(int samples) { SDL_AtomicSet(&display_samples, 1 << render_sample_index(samples)); }
+
 int ra2_display_ui_scaling(void) { return RA2_ZOOM_INPUT; }
 int menu_ui_scale(void) { return SDL_AtomicGet(&ui_reference); }
 void menu_load_ui_scale(int reference) {
@@ -58,14 +72,19 @@ static void set_zoom(int percent) {
     fprintf(stderr, "[display] battlefield zoom %d%%\n", percent);
 }
 
-enum { ID_ZOOM = 700, ID_UI = 800, ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 496, ID_HDVOX = 500, ID_MOD = 600 };
+enum { ID_ZOOM = 700, ID_UI = 800, ID_SAMPLING = 900, ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 496, ID_HDVOX = 500, ID_MOD = 600 };
 
 static const char *const k_scale[] = { "sharp", "smooth", "crt", "nearest", "integer" };
 static const char *const k_scale_label[] = { "Sharp (default)", "Smooth", "CRT", "Nearest", "Integer" };
-static hle_menu_item_t g_view_options[RA2_UI_SCALE_CHOICES], g_main[9], g_scale[5], g_bars[2], g_hd[4], g_res[NRES + 3], g_mods[MAX_MENU_MODS + 1];
+static hle_menu_item_t g_view_options[RA2_UI_SCALE_CHOICES], g_sampling[RENDER_SAMPLE_CHOICES], g_main[10], g_scale[5], g_bars[2], g_hd[4], g_res[NRES + 2], g_mods[MAX_MENU_MODS + 1];
 static char g_res_label[NRES + 2][40], g_mod_names[MAX_MENU_MODS][128];
 static int g_nmods;
 static void (*g_save)(void);
+void ra2_set_display_sampling(int index) {
+    if (!ra2_display_sampling_supported() || index < 0 || index >= RENDER_SAMPLE_CHOICES) return;
+    menu_load_samples(1 << index);
+    if (g_save) g_save();
+}
 void ra2_set_display_ui_scale(int index) {
     if (!ra2_display_ui_scaling() || index < 0 || index >= RA2_UI_SCALE_CHOICES) return;
     menu_load_ui_scale(battle_ui_options[index].height);
@@ -154,7 +173,7 @@ static int display_preference(int mode, int *w, int *h) {
     int dw, dh;
     if (!hle_screen_desktop(&dw, &dh)) return 0;
     if (mode != RES_AUTOMATIC)
-        return display_render_size(dw, dh, mode == RES_SUPERSAMPLE ? 2 : 1, w, h);
+        return display_render_size(dw, dh, 1, w, h);
     int ram = SDL_GetSystemRAM(), cores = SDL_GetCPUCount();
     return recommended_resolution(dw, dh, (ram > 0 && ram <= 4096) || (cores > 0 && cores <= 2), w, h);
 }
@@ -486,12 +505,16 @@ static void switch_mod(const char *name) {
 
 static void chosen(int id) {
     if (id >= ID_UI && id < ID_UI + RA2_UI_SCALE_CHOICES) { ra2_set_display_ui_scale(id - ID_UI); return; }
+    if (id >= ID_SAMPLING && id < ID_SAMPLING + RENDER_SAMPLE_CHOICES) {
+        ra2_set_display_sampling(id - ID_SAMPLING);
+        return;
+    }
     if (id >= ID_ZOOM && id < ID_ZOOM + 5) set_zoom(100 + (id - ID_ZOOM) * 25);
     else if (id >= ID_SCALE && id < ID_SCALE + 5) hle_screen_scale(k_scale[id - ID_SCALE]);
     else if (id == ID_BARS || id == ID_BARS + 1) hle_screen_bars(id - ID_BARS);
     else if (id == ID_FULL) { int full; hle_screen_settings(NULL, &full); hle_screen_fullscreen(!full); return; }   /* saves, as F11 */
     else if (id >= ID_HDVOX && id <= ID_HDVOX + 3) ra2_vox_set_mode(id - ID_HDVOX);
-    else if (id >= ID_AUTO && id <= ID_AUTO + 2) {
+    else if (id >= ID_AUTO && id <= ID_AUTO + 1) {
         int w, h, mode = id - ID_AUTO + RES_AUTOMATIC;
         if (display_preference(mode, &w, &h)) set_game_resolution(w, h, mode);
         return;
@@ -538,15 +561,11 @@ void menu_display_options(void) {
     g_hd[3] = (hle_menu_item_t){ "On, 1x smooth (antialiased)", NULL, ID_HDVOX + 3, mode == 3, NULL, 0 };
     int w = (int)MEM32(RA2_OPT_W_VA), h = (int)MEM32(RA2_OPT_H_VA), nr = 0, dw = 0, dh = 0;
     g_res[nr++] = (hle_menu_item_t){ "Automatic (recommended)", NULL, ID_AUTO, g_resolution_mode == RES_AUTOMATIC, NULL, 0 };
-    if (hle_screen_desktop(&dw, &dh)) {
-        for (int mode = RES_NATIVE; mode <= RES_SUPERSAMPLE; mode++) {
-            int rw, rh, label = NRES + mode - RES_NATIVE;
-            if (!display_render_size(dw, dh, mode == RES_SUPERSAMPLE ? 2 : 1, &rw, &rh)) continue;
-            snprintf(g_res_label[label], sizeof g_res_label[label], "%s (%d x %d)",
-                     mode == RES_NATIVE ? "Display" : "Supersample", rw, rh);
-            g_res[nr++] = (hle_menu_item_t){g_res_label[label], NULL, ID_AUTO + mode - RES_AUTOMATIC,
-                                           g_resolution_mode == mode, NULL, 0};
-        }
+    int rw, rh;
+    if (hle_screen_desktop(&dw, &dh) && display_render_size(dw, dh, 1, &rw, &rh)) {
+        snprintf(g_res_label[NRES], sizeof g_res_label[NRES], "Display (%d x %d)", rw, rh);
+        g_res[nr++] = (hle_menu_item_t){g_res_label[NRES], NULL, ID_AUTO + 1,
+                                       g_resolution_mode == RES_NATIVE, NULL, 0};
     }
     for (int i = 0; i < NRES; i++) {
         snprintf(g_res_label[i], sizeof g_res_label[i], "%d x %d%s", k_res[i][0], k_res[i][1],
@@ -582,6 +601,12 @@ void menu_display_options(void) {
     const char *res_title = "Game resolution (next battle)";
 #endif
     g_main[n++] = (hle_menu_item_t){ res_title, NULL, 0, 0, g_res, nr };
+    if (ra2_display_sampling_supported()) {
+        for (int i = 0; i < RENDER_SAMPLE_CHOICES; ++i)
+            g_sampling[i] = (hle_menu_item_t){render_sample_labels[i], NULL, ID_SAMPLING + i,
+                                            ra2_display_sampling() == i, NULL, 0};
+        g_main[n++] = (hle_menu_item_t){"Supersampling", NULL, 0, 0, g_sampling, RENDER_SAMPLE_CHOICES};
+    }
     g_main[n++] = (hle_menu_item_t){ "Mod (restarts the game)", NULL, 0, 0, g_mods, nm };
     hle_screen_menu(g_main, n, chosen);
 }
@@ -626,6 +651,10 @@ void menu_start(void (*save)(void)) {
     char last[32], size[32];
     read_video(path, &w, &h, last);
     g_resolution_mode = resolution_preference(last, w, h);
+    if (g_resolution_mode == RES_LEGACY_SUPERSAMPLE) {
+        if (!SDL_AtomicGet(&display_samples)) menu_load_samples(2);
+        g_resolution_mode = res_plausible(w, h) ? RES_CURRENT : RES_NATIVE;
+    }
     if (g_resolution_mode && display_preference(g_resolution_mode, &rw, &rh)) {
         format_resolution_preference(size, sizeof size, rw, rh, g_resolution_mode);
         if (w != rw || h != rh || strcmp(last, size)) write_resolution(path, rw, rh, g_resolution_mode);

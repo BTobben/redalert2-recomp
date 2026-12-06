@@ -1,4 +1,5 @@
 #include "../runtime/battle_zoom.h"
+#include "../runtime/supersampling.h"
 
 /* Included in the Linux copy of screen.c. SDL and the OpenGL context stay
  * on the thread that owns the window. Only one thread runs the guest entry. */
@@ -15,6 +16,7 @@ static int motion_rate, hd_zoom;
 static SDL_atomic_t overlay_drawable;
 
 extern int menu_zoom(void);
+extern int menu_samples(void);
 
 typedef struct {
     SDL_Rect world, view, source;
@@ -201,6 +203,41 @@ static void zoom_copy(SDL_Texture *texture, SDL_Rect source, SDL_Rect dest, int 
 
 static void zoom_draw_world(SDL_Texture *texture, SDL_Rect dest, int w, int h) {
     zoom_copy(texture, zoom_shown.source, dest, w, h);
+}
+
+static int sample_battlefield(SDL_Texture *texture, SDL_Rect dest, int w, int h, int samples) {
+    if (samples < 2 || dest.w <= 0 || dest.h <= 0) return 0;
+    SDL_Rect src = zoom_shown.source;
+    SDL_Vertex vertices[4] = {
+        {.tex_coord = {(float)src.x / w, (float)src.y / h}},
+        {.tex_coord = {(float)(src.x + src.w) / w, (float)src.y / h}},
+        {.tex_coord = {(float)(src.x + src.w) / w, (float)(src.y + src.h) / h}},
+        {.tex_coord = {(float)src.x / w, (float)(src.y + src.h) / h}},
+    };
+    const int triangles[] = {0, 1, 2, 0, 2, 3};
+    SDL_BlendMode blend = SDL_BLENDMODE_NONE;
+    SDL_ScaleMode filter = SDL_ScaleModeNearest;
+    SDL_GetTextureBlendMode(texture, &blend);
+    SDL_GetTextureScaleMode(texture, &filter);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(texture, SDL_ScaleModeNearest);
+    int ok = 1;
+    for (int i = 0; i < samples && ok; ++i) {
+        float sx, sy;
+        render_sample_offset(samples, i, &sx, &sy);
+        float left = dest.x - sx, top = dest.y - sy;
+        vertices[0].position = (SDL_FPoint){left, top};
+        vertices[1].position = (SDL_FPoint){left + dest.w, top};
+        vertices[2].position = (SDL_FPoint){left + dest.w, top + dest.h};
+        vertices[3].position = (SDL_FPoint){left, top + dest.h};
+        /* Blend in the next sample with equal weight to all previous ones. */
+        Uint8 alpha = (Uint8)((255 + (i + 1) / 2) / (i + 1));
+        for (int v = 0; v < 4; ++v) vertices[v].color = (SDL_Color){255, 255, 255, alpha};
+        ok = SDL_RenderGeometry(g_ren, texture, vertices, 4, triangles, 6) == 0;
+    }
+    SDL_SetTextureScaleMode(texture, filter);
+    SDL_SetTextureBlendMode(texture, blend);
+    return ok;
 }
 
 static void copy_battle_hud(SDL_Texture *scene, SDL_Rect picture, SDL_Rect world, int w, int h) {
@@ -813,9 +850,11 @@ static int motion_present(uint64_t stamp, int *estimated, int *new_frame) {
         int moving = field->valid && field->moving && phase < 0.99;
         int whole_world = 0;
         int zoomed = zoom_transformed(zoom_shown);
+        int samples = menu_samples();
+        int world_pass = zoomed || (samples > 1 && zoom_shown.hud.sidebar_h);
         SDL_FRect projected = {picture.x, picture.y, picture.w, picture.h};
         SDL_Rect world_dest = {0};
-        if (zoomed) {
+        if (world_pass) {
             world_dest = zoom_world_destination(picture, w, h);
             SDL_Rect src = zoom_shown.source;
             float sx = (float)world_dest.w / src.w, sy = (float)world_dest.h / src.h;
@@ -828,7 +867,10 @@ static int motion_present(uint64_t stamp, int *estimated, int *new_frame) {
         }
         if (!whole_world) {
             SDL_SetTextureScaleMode(scene, filter);
-            if (zoomed) zoom_draw_world(scene, world_dest, w, h);
+            if (world_pass) {
+                if (!sample_battlefield(scene, world_dest, w, h, samples))
+                    zoom_draw_world(scene, world_dest, w, h);
+            }
             else SDL_RenderCopy(g_ren, scene, NULL, &picture);
         }
         if (moving) {
@@ -838,12 +880,12 @@ static int motion_present(uint64_t stamp, int *estimated, int *new_frame) {
                                                   visible, w, h, phase, whole_world);
             *estimated = whole_world || patches;
         }
-        if (zoomed) SDL_RenderSetClipRect(g_ren, NULL);
+        if (world_pass) SDL_RenderSetClipRect(g_ren, NULL);
         SDL_Texture *live = motion.endpoints[(motion.next + MOTION_HISTORY - 1) % MOTION_HISTORY].scene;
         /* The 2x zoom target is useful for the battlefield. Downsampling
          * that target would also soften the original labels inside cameos. */
         SDL_Texture *hud = motion.scene_hd_zoom ? base : live;
-        if (hud != scene || zoomed || whole_world) {
+        if (hud != scene || world_pass || whole_world) {
             SDL_SetTextureScaleMode(hud, filter);
             copy_battle_hud(hud, picture, motion.world, w, h);
         }

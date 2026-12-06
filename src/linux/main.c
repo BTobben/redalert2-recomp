@@ -61,6 +61,8 @@ void script_log_line(const char *line);
 void script_start(void);
 int menu_zoom(void);
 void menu_load_zoom(int);
+int menu_samples(void);
+void menu_load_samples(int);
 void menu_start(void (*save)(void));             /* menu.c: F10 */
 
 void ra2_hook_debuglog(void) {
@@ -601,6 +603,7 @@ static void settings_load(char *scale, size_t n, int *bars, int *full) {
         else if (!strcasecmp(line, "battlezoom")) menu_load_zoom(atoi(eq + 1));
 #if RA2_LINUX_MOTION
         else if (!strcasecmp(line, "uiscale")) menu_load_ui_scale(atoi(eq + 1));
+        else if (!strcasecmp(line, "supersampling")) menu_load_samples(atoi(eq + 1));
         else if (!strcasecmp(line, "zoomin") || !strcasecmp(line, "zoomout")) {
             extern void menu_zoom_bind_load(int, const char *);
             menu_zoom_bind_load(!strcasecmp(line, "zoomout"), eq + 1);
@@ -626,6 +629,7 @@ static void settings_save(const char *scale, int bars, int full) {
     fprintf(f, "battlezoom=%d\n", menu_zoom());
 #if RA2_LINUX_MOTION
     fprintf(f, "uiscale=%d\n", menu_ui_scale());
+    fprintf(f, "supersampling=%d\n", menu_samples());
     extern void menu_zoom_bind_save(FILE *);
     menu_zoom_bind_save(f);
 #endif
@@ -673,7 +677,7 @@ int main(int argc, char **argv) {
     const char *game = "game";
     int run = 0;
 #if RA2_LINUX_MOTION
-    int motion_limit = 0;
+    int motion_limit = -1;
 #endif
     setvbuf(stderr, NULL, _IONBF, 0);
     /* --args FILE: more arguments, whitespace-separated, # to the end of a
@@ -707,6 +711,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--headless")) g_headless = 1;
 #if RA2_LINUX_MOTION
         else if (!strcmp(argv[i], "--motion")) motion_limit = -1;
+        else if (!strcmp(argv[i], "--no-motion")) motion_limit = 0;
         else if (!strcmp(argv[i], "--motion-fps") && i + 1 < argc) {
             char *end;
             const char *value = argv[++i];
@@ -750,7 +755,7 @@ int main(int argc, char **argv) {
             g_dump_dir = dir;                /* the run chdirs into the game folder */
         }
         else {
-            printf("usage: ra2 [--run] [--headless | --fullscreen] [--motion | --motion-fps N (Linux RA2)] [--scale sharp|smooth|crt|nearest|integer] [--game DIR] [--mod NAME|none] [--debuglog] [--mute] [--watchdog S] [--trace] [--dump-frames DIR] [--record out.mp4] [--frames N] [--hd-voxels] [--hd-scale 2|3] [--hd-voxels-dump DIR]\n"
+            printf("usage: ra2 [--run] [--headless | --fullscreen] [--motion | --no-motion | --motion-fps N (Linux RA2)] [--scale sharp|smooth|crt|nearest|integer] [--game DIR] [--mod NAME|none] [--debuglog] [--mute] [--watchdog S] [--trace] [--dump-frames DIR] [--record out.mp4] [--frames N] [--hd-voxels] [--hd-scale 2|3] [--hd-voxels-dump DIR]\n"
                    "           [--press DLG:CTRL@s] [--select DLG:CTRL=N@s] [--waitlog TEXT@s] [--move|--click x,y@s]\n"
                    "           [--key [c][s][a]+vk@s] [--wait VA@s] [--drag x1,y1,x2,y2@s]\n");
             return !strcmp(argv[i], "--help") || !strcmp(argv[i], "-h") ? 0 : 1;

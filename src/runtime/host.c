@@ -141,26 +141,39 @@ static LRESULT CALLBACK cbt_hook(int code, WPARAM w, LPARAM l) {
  * (input_post_mouse) is the real mouse: it is dropped here and handed to the
  * presenter at its screen point, which forwards it like any other. */
 HCURSOR host_menu_cursor(void);
+static PVOID volatile g_open_combo;
 
-/* Handle the wheel on the game's UI thread. Scrolling an open drop-down
- * changes its viewport and leaves the selected value alone. */
+HWND host_open_combo(void) {
+    HWND combo = (HWND)InterlockedCompareExchangePointer(&g_open_combo, NULL, NULL);
+    return combo && IsWindow(combo) ? combo : NULL;
+}
+
+static HWND open_combo_list(HWND combo) {
+    COMBOBOXINFO info = { sizeof info };
+    if (combo && IsWindow(combo) && SendMessageA(combo, CB_GETDROPPEDSTATE, 0, 0)
+        && GetComboBoxInfo(combo, &info)) return info.hwndList;
+    return NULL;
+}
+
+static HWND menu_list_at(HWND target) {
+    char name[16];
+    for (HWND h = target; h && GetClassNameA(h, name, sizeof name); h = GetParent(h)) {
+        if (!_stricmp(name, "ListBox") || !_stricmp(name, "ComboLBox"))
+            return IsWindowVisible(h) ? h : NULL;
+        if (!_stricmp(name, "ComboBox")) return open_combo_list(h);
+    }
+    return NULL;
+}
+
+/* The window receiving WM_MOUSEWHEEL is not necessarily the open list.
+ * Resolve the drop-down on the game thread before native combo processing. */
 static int scroll_menu_list(HWND target, int delta) {
     static HWND previous;
     static int remainder;
-    HWND list = NULL;
-    char name[16];
-    for (HWND h = target; h && GetClassNameA(h, name, sizeof name); h = GetParent(h)) {
-        if (!_stricmp(name, "ListBox") || !_stricmp(name, "ComboLBox")) {
-            list = h;
-            break;
-        }
-        if (!_stricmp(name, "ComboBox")) {
-            COMBOBOXINFO info = { sizeof info };
-            if (GetComboBoxInfo(h, &info) && IsWindowVisible(info.hwndList))
-                list = info.hwndList;
-            break;
-        }
-    }
+    HWND list = open_combo_list(host_open_combo());
+    if (!list) list = menu_list_at(GetCapture());
+    if (!list) list = menu_list_at(target);
+    if (!list) list = menu_list_at(GetFocus());
     if (previous != list) previous = list, remainder = 0;
     if (!list) return 0;
 
@@ -174,7 +187,10 @@ static int scroll_menu_list(HWND target, int delta) {
             int top = first - steps;
             if (top < 0) top = 0;
             if (top >= count) top = count - 1;
-            if (top != first) SendMessageA(list, LB_SETTOPINDEX, (WPARAM)top, 0);
+            if (top != first) {
+                SendMessageA(list, LB_SETTOPINDEX, (WPARAM)top, 0);
+                InvalidateRect(list, NULL, FALSE);
+            }
         }
     }
     return 1;
@@ -183,15 +199,23 @@ static int scroll_menu_list(HWND target, int delta) {
 static LRESULT CALLBACK presenter_mouse_hook(int code, WPARAM w, LPARAM l) {
     if (code != HC_ACTION) return CallNextHookEx(NULL, code, w, l);
     MSG* m = (MSG*)l;
+    if (m->message == WM_RECOMP_MENU_WHEEL) {
+        if (w == PM_REMOVE) m->message =
+            scroll_menu_list(m->hwnd, GET_WHEEL_DELTA_WPARAM(m->wParam)) ? WM_NULL : WM_MOUSEWHEEL;
+        return CallNextHookEx(NULL, code, w, l);
+    }
     int wheel = m->message == WM_MOUSEWHEEL;
     int menu_wheel = wheel && host_menu_cursor();
     int relay_wheel = 0;
 #ifdef RA2_TARGET_GAME
     relay_wheel = wheel && !menu_wheel;
 #endif
-    if (menu_wheel && w == PM_REMOVE) {
+    if (wheel && w == PM_REMOVE && (menu_wheel || host_open_combo())
+        && scroll_menu_list(m->hwnd, GET_WHEEL_DELTA_WPARAM(m->wParam))) {
         input_posted_mouse(m->hwnd, m->message, m->lParam);
-        if (scroll_menu_list(m->hwnd, GET_WHEEL_DELTA_WPARAM(m->wParam))) m->message = WM_NULL;
+        m->message = WM_NULL;
+    } else if (menu_wheel && w == PM_REMOVE) {
+        input_posted_mouse(m->hwnd, m->message, m->lParam);
     } else if (relay_wheel || (g_cbt && !wheel && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST)) {
         if (w == PM_REMOVE && !input_posted_mouse(m->hwnd, m->message, m->lParam)) {
             POINT point = m->pt;
@@ -495,6 +519,17 @@ static LRESULT CALLBACK display_button_hook(int code, WPARAM wp, LPARAM lp) {
     if (code >= 0) {
         const CWPSTRUCT *msg = (const CWPSTRUCT *)lp;
         if (msg->message == WM_INITDIALOG) display_init(msg->hwnd);
+        if (msg->message == WM_COMMAND && msg->lParam) {
+            HWND control = (HWND)msg->lParam;
+            unsigned notice = HIWORD(msg->wParam);
+            if (notice == CBN_DROPDOWN) {
+                char name[16];
+                if (GetClassNameA(control, name, sizeof name) && !_stricmp(name, "ComboBox"))
+                    InterlockedExchangePointer(&g_open_combo, control);
+            } else if (notice == CBN_CLOSEUP) {
+                InterlockedCompareExchangePointer(&g_open_combo, NULL, control);
+            }
+        }
     }
     return CallNextHookEx(NULL,code,wp,lp);
 }

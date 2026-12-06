@@ -35,6 +35,8 @@ const (
 	chooseLocation
 	resolutionLabel
 	resolutionControl
+	samplingLabel
+	samplingControl
 	filterLabel
 	filterControl
 	windowLabel
@@ -112,6 +114,8 @@ var wizardControls = []controlDef{
 	{chooseLocation, "BUTTON", "Browse…", "Bladeren…", wsTabStop, 0},
 	{resolutionLabel, "STATIC", "Battlefield resolution", "Slagveldresolutie", 0, 0},
 	{resolutionControl, "COMBOBOX", "", "", wsTabStop | wsVScroll | 3, 0},
+	{samplingLabel, "STATIC", "Supersampling", "Supersampling", 0, 0},
+	{samplingControl, "COMBOBOX", "", "", wsTabStop | wsVScroll | 3, 0},
 	{filterLabel, "STATIC", "Image filter", "Beeldfilter", 0, 0},
 	{filterControl, "COMBOBOX", "", "", wsTabStop | wsVScroll | 3, 0},
 	{windowLabel, "STATIC", "Window mode", "Venstermodus", 0, 0},
@@ -246,7 +250,8 @@ func (v *winWizard) localize() {
 	}
 	keep := v.tr("Keep current", "Huidige behouden")
 	v.fill(resolutionControl, append([]string{keep, v.tr("Automatic", "Automatisch"),
-		v.tr("Detected display", "Gedetecteerd scherm"), v.tr("Supersampling", "Supersampling")}, resolutions[4:]...))
+		v.tr("Detected display", "Gedetecteerd scherm")}, resolutions[3:]...))
+	v.fill(samplingControl, []string{keep, "1×", "2×", "4×", "8×"})
 	v.fill(filterControl, []string{keep, "Sharp", "Smooth", "Nearest", "Integer", "CRT"})
 	v.fill(windowControl, []string{keep, v.tr("Windowed", "Venster"), v.tr("Fullscreen", "Volledig scherm")})
 	v.fill(hdMethod, []string{v.tr("Automatic (recommended)", "Automatisch (aanbevolen)"), "Scale2x · CPU",
@@ -299,8 +304,8 @@ func (v *winWizard) layout() {
 	v.move(location, left, 138, row-132, 190)
 	v.move(chooseLocation, right-124, 138, 124, 24)
 	v.move(copyAllied, left, 253, 270, 22)
-	for i, line := range [][2]uintptr{{resolutionLabel, resolutionControl}, {filterLabel, filterControl}, {windowLabel, windowControl}} {
-		col := (row + 8) / 3
+	for i, line := range [][2]uintptr{{resolutionLabel, resolutionControl}, {samplingLabel, samplingControl}, {filterLabel, filterControl}, {windowLabel, windowControl}} {
+		col := (row + 8) / 4
 		v.move(line[0], left+i*col, 174, col-8, 18)
 		v.move(line[1], left+i*col, 193, col-8, 227)
 	}
@@ -400,7 +405,8 @@ func (v *winWizard) displayOptions(path string, preset bool) updateRequest {
 		return updateRequest{Path: path, Resolution: "1280x720", Window: "0", External: true}
 	}
 	return updateRequest{Path: path, Resolution: v.selection(resolutionControl, resolutions),
-		Scale: v.selection(filterControl, filters), Window: v.selection(windowControl, windowModes)}
+		Supersampling: v.selection(samplingControl, samplingLevels), Scale: v.selection(filterControl, filters),
+		Window: v.selection(windowControl, windowModes)}
 }
 
 type locationResult struct {
@@ -754,7 +760,7 @@ func (v *winWizard) refresh() {
 		switch def.id {
 		case alliedPath, alliedFolder, alliedImage, sovietPath, sovietFolder, sovietImage, patchPath, patchBrowse, copyAllied:
 			allowed = !state.SourcesAvailable
-		case resolutionControl, filterControl, windowControl, displaySave, capturePreset, playButton, hdPrepare, hdOpen:
+		case resolutionControl, samplingControl, filterControl, windowControl, displaySave, capturePreset, playButton, hdPrepare, hdOpen:
 			allowed = playable
 		case primaryAction:
 			allowed = ok

@@ -38,7 +38,7 @@ static inline unsigned battlefield_size(unsigned w, unsigned h, unsigned percent
 }
 #define NRES ((int)(sizeof k_res / sizeof k_res[0]))
 
-enum { RES_CURRENT, RES_AUTOMATIC, RES_NATIVE, RES_SUPERSAMPLE, RES_PRESET_START };
+enum { RES_LEGACY_SUPERSAMPLE = -1, RES_CURRENT, RES_AUTOMATIC, RES_NATIVE, RES_PRESET_START };
 
 static inline int display_resolution_index(int w, int h, int mode) {
     if (mode) return mode;
@@ -84,15 +84,15 @@ static inline int resolution_preference(const char *last, int w, int h) {
     if (!last[0]) return ((!w && !h) || (w == 640 && h == 480)) ? RES_AUTOMATIC : RES_CURRENT;
     if (!strcmp(last, "auto")) return RES_AUTOMATIC;
     if (!strcmp(last, "native")) return RES_NATIVE;
-    if (!strcmp(last, "supersample")) return RES_SUPERSAMPLE;
+    if (!strcmp(last, "supersample")) return RES_LEGACY_SUPERSAMPLE;
     int old_w, old_h, mode = RES_AUTOMATIC;
     if (!strncmp(last, "native:", 7)) { mode = RES_NATIVE; last += 7; }
-    else if (!strncmp(last, "supersample:", 12)) { mode = RES_SUPERSAMPLE; last += 12; }
+    else if (!strncmp(last, "supersample:", 12)) { mode = RES_LEGACY_SUPERSAMPLE; last += 12; }
     return sscanf(last, "%dx%d", &old_w, &old_h) == 2 && old_w == w && old_h == h ? mode : RES_CURRENT;
 }
 
 static inline void format_resolution_preference(char *out, size_t size, int w, int h, int mode) {
     if (mode == RES_CURRENT) snprintf(out, size, "manual");
     else snprintf(out, size, "%s%dx%d",
-                  mode == RES_NATIVE ? "native:" : mode == RES_SUPERSAMPLE ? "supersample:" : "", w, h);
+                  mode == RES_NATIVE ? "native:" : "", w, h);
 }

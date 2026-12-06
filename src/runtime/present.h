@@ -17,6 +17,8 @@ void present_start(int mode, int fullscreen);
  * and the screen point it happened at, handled as if the window had it. */
 int present_zoom_step(int step);            /* game command, dispatched on the presenter thread */
 void present_real_mouse(UINT m, WPARAM w, POINT screen);
+#define WM_RECOMP_MENU_WHEEL (WM_APP + 0x58)
+HWND host_open_combo(void);
 
 /* --controls classic|modern: the F10 Controls choice, over ra2.ini's (and
  * headless, where there is no presenter). */
