@@ -2,7 +2,7 @@
 
 English · [Nederlands](installeren-en-updaten.md)
 
-Download the **Windows x64** or **Linux x86-64** ZIP from the [fork’s Releases page](https://github.com/BTobben/redalert2-recomp/releases). The ZIP contains the setup wizard, updater and build files. Recomp builds on your computer using your own copy of the game. For a fresh CD installation, have the original English **Allied** and **Soviet** Red Alert 2 CDs ready as physical discs, extracted folders or ISO/MDF images.
+Download the **Windows x64** or **Linux x86-64** ZIP from the [fork’s Releases page](https://github.com/BTobben/redalert2-recomp/releases/latest). The ZIP contains the setup wizard, updater, build files and the tested pcrecomp toolkit. Recomp builds on your computer using your own copy of the game. For a fresh CD installation, have the original English **Allied** and **Soviet** Red Alert 2 CDs ready as physical discs, extracted folders or ISO/MDF images.
 
 Extract the entire ZIP into one folder. On Windows, open `RedAlert2-Setup.exe`. On Linux, open `RedAlert2-Setup-Linux`. If your archive manager removed the executable permission, open a terminal in the extracted folder and run the following commands.
 
@@ -28,6 +28,8 @@ The wizard opens locally in your browser. Select **English** in the language pic
 ![Completed installation with the Play button](screenshots/cdsetup/en/04-ready.webp)
 
 ## Update an existing Recomp installation
+
+You can update directly from upstream Recomp v0.1.4 or from a fork release candidate. An existing base Red Alert 2 installation supplies the game data, so you can keep the CDs aside. On Linux, setup builds the 64-bit host and carries over the previous host’s display settings if the new host has no settings file.
 
 1. Close Red Alert 2, extract the new ZIP into a separate folder and open the updater from that folder.
 2. Choose **Update**. Select the **existing Recomp folder** containing `run_lift.py` and `game/`. Use **Check folder** to verify it. If the wizard has already selected a folder, use **Advanced settings → Choose another folder** to change it.

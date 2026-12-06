@@ -16,10 +16,10 @@ param([switch]$Force, [switch]$Yes, [Alias('GameDir')][string]$Game = "", [Valid
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-# The toolkit: PCRECOMP, else ../pcrecomp, else ../tools (where older setups
-# put it), else ../pcrecomp is cloned.
+# Prefer the bundled toolkit, then look for the legacy sibling folders.
 $Parent = Split-Path -Parent $Root
 $Toolkit = if ($env:PCRECOMP) { $env:PCRECOMP }
+  elseif (Test-Path (Join-Path $Root 'pcrecomp\tools\lift\lift32.py') -PathType Leaf) { Join-Path $Root 'pcrecomp' }
   elseif (-not (Test-Path (Join-Path $Parent 'pcrecomp')) -and (Test-Path (Join-Path $Parent 'tools\runtime\native32'))) { Join-Path $Parent 'tools' }
   else { Join-Path $Parent 'pcrecomp' }
 $T = Join-Path $Toolkit 'tools'

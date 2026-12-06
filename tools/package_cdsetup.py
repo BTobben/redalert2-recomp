@@ -12,6 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_DIR = "redalert2-recomp/"
+PCRECOMP_REVISION = "c15bbe6280b61a04baa62157c71962578f8f2827"
 INSTALLERS = {"linux": "RedAlert2-Setup-Linux", "windows": "RedAlert2-Setup.exe"}
 LOCAL_DIRS = {"game", "hd-textures", "build", "build-game", "build-linux64-game", "work"}
 LOCAL_SUFFIXES = {".exe", ".dll", ".mix", ".iso", ".mdf", ".mds", ".sav", ".cab"}
@@ -19,6 +20,12 @@ LOCAL_SUFFIXES = {".exe", ".dll", ".mix", ".iso", ".mdf", ".mds", ".sav", ".cab"
 
 def source_archive():
     return subprocess.check_output(["git", "archive", "--format=zip", "HEAD"], cwd=ROOT)
+
+
+def toolkit_archive(toolkit):
+    return subprocess.check_output(
+        ["git", "archive", "--format=zip", "--prefix=pcrecomp/", PCRECOMP_REVISION], cwd=toolkit
+    )
 
 
 def valid_sources(archive):
@@ -31,6 +38,10 @@ def valid_sources(archive):
         data = archive.read(name).replace(b"\r\n", b"\n")
         if hashlib.sha256(data).hexdigest() != signature:
             raise ValueError(f"Updater fingerprint disagrees with the committed source: {name}")
+    check_local_files(archive)
+
+
+def check_local_files(archive):
     for name in archive.namelist():
         path = PurePosixPath(name)
         if path.parts[0] in LOCAL_DIRS or path.suffix.lower() in LOCAL_SUFFIXES:
@@ -39,15 +50,17 @@ def valid_sources(archive):
             raise ValueError(f"Generated game code in source archive: {name}")
 
 
-def package(archive, platform, binary, target):
+def package(archives, platform, binary, target):
     with ZipFile(target, "w", ZIP_DEFLATED) as result:
-        for entry in archive.infolist():
-            data = archive.read(entry)
-            if PurePosixPath(entry.filename).suffix in {".cmd", ".bat", ".ps1"}:
-                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-            entry.filename = PACKAGE_DIR + entry.filename
-            entry.compress_type = ZIP_DEFLATED
-            result.writestr(entry, data)
+        for archive in archives:
+            for entry in archive.infolist():
+                data = archive.read(entry)
+                if PurePosixPath(entry.filename).suffix in {".cmd", ".bat", ".ps1"}:
+                    data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+                entry.filename = PACKAGE_DIR + entry.filename
+                entry.compress_type = ZIP_DEFLATED
+                result.writestr(entry, data)
+        result.writestr(PACKAGE_DIR + "pcrecomp/RECOMP_BUNDLED_REVISION", PCRECOMP_REVISION + "\n")
         result.write(binary, PACKAGE_DIR + INSTALLERS[platform])
     with ZipFile(target) as result:
         if result.testzip() is not None:
@@ -58,12 +71,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="version in the archive filename")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--toolkit", default=ROOT.parent / "pcrecomp", type=Path,
+                        help="pcrecomp checkout containing the pinned toolkit commit")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.version):
         parser.error("Use a version with letters, numbers, dots, underscores or dashes.")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     source = source_archive()
+    toolkit = toolkit_archive(args.toolkit)
+    with ZipFile(io.BytesIO(toolkit)) as archive:
+        check_local_files(archive)
     with tempfile.TemporaryDirectory(dir=out) as name, ZipFile(io.BytesIO(source)) as archive:
         temp = Path(name)
         valid_sources(archive)
@@ -82,8 +100,8 @@ def main():
             )
             binary.chmod(0o755)
             filename = f"RA2-Recomp-Setup-{args.version}-{platform}-x64.zip"
-            with ZipFile(io.BytesIO(source)) as package_source:
-                package(package_source, platform, binary, temp / filename)
+            with ZipFile(io.BytesIO(source)) as package_source, ZipFile(io.BytesIO(toolkit)) as package_toolkit:
+                package((package_source, package_toolkit), platform, binary, temp / filename)
             assets.append(filename)
         checksums = []
         for name in assets:

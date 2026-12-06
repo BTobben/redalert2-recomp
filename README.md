@@ -104,8 +104,10 @@ starts and can then install missing tools, including Git and 7-Zip, via
 Windows Package Manager. On Linux, Zenity or KDialog enables browsing, and you can also enter
 the paths directly.
 
-Choose **Update** to patch an existing v0.1.4 Recomp folder from this
-package and rebuild base Red Alert 2 with its installed game data. Select the
+Choose **Update** to upgrade an existing upstream Recomp v0.1.4 or a fork release
+candidate and rebuild base Red Alert 2 with its installed game data. The ZIP
+includes the tested pcrecomp toolkit. On Linux, the updater builds the 64-bit
+host and carries over display settings from the previous host. Select the
 Recomp folder or its `game` subfolder. The updater checks the bundled changes
 against known source versions before writing and reports conflicting filenames.
 Previous versions of changed files are saved in a `recomp-backup-*` folder in

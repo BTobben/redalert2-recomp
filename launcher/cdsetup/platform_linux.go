@@ -83,10 +83,10 @@ func reserveBuild(root string) (func(), error) {
 	return func() { _ = lock.Close() }, nil
 }
 
-func buildCommand(root, output string, discs []string, patch string, update bool) *exec.Cmd {
+func buildCommand(root, output, toolkit string, discs []string, patch string, update bool) *exec.Cmd {
 	args := []string{
 		"-c", `output=$1; shift; exec bash ./setup.sh "$@" >"$output" 2>&1`,
-		"cdsetup", output, "ra2", "--yes",
+		"cdsetup", output, "ra2", "--yes", "--linux64",
 	}
 	if len(discs) == 2 {
 		args = append(args, "--cd1", discs[0], "--cd2", discs[1])
@@ -97,6 +97,9 @@ func buildCommand(root, output string, discs []string, patch string, update bool
 	cmd := exec.Command("bash", args...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "RECOMP_LAUNCHER=1")
+	if toolkit != "" {
+		cmd.Env = append(cmd.Env, "PCRECOMP="+toolkit)
+	}
 	return cmd
 }
 

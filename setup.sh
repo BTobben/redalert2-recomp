@@ -30,10 +30,12 @@ GAME_ARG=""
 CD1=""
 CD2=""
 CD_PATCH=""
+LINUX64=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1 ;;
     --wine) NATIVE=0 ;;
+    --linux64) LINUX64=1 ;;
     --yes) YES=1 ;;
     --game-dir) GAME_ARG=$2; shift ;;
     --cd1|--cd2|--cd-patch)
@@ -47,7 +49,7 @@ while [ $# -gt 0 ]; do
       esac
       shift ;;
     yr|ra2) GAMES=$1 ;;
-    *) echo "usage: ./setup.sh [yr|ra2] [--force] [--wine] [--yes] [--game-dir DIR | --cd1 PATH --cd2 PATH [--cd-patch FILE]]" >&2; exit 2 ;;
+    *) echo "usage: ./setup.sh [yr|ra2] [--force] [--wine|--linux64] [--yes] [--game-dir DIR | --cd1 PATH --cd2 PATH [--cd-patch FILE]]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -66,11 +68,16 @@ if [ -n "$CD1$CD2$CD_PATCH" ]; then
     fail "CD setup here needs native x86-64 Linux. On Windows use Setup.cmd."
   CD_SETUP=1
 fi
-CD_LINUX64=0
+CD_SOURCE=0
 if [ "$CD_SETUP" = 1 ] || { [ "$MAC" = 0 ] && [ "$NATIVE" = 1 ] && [ -f game/.recomp-cd.json ]; }; then
   [ "$GAMES" != yr ] || fail "the retail CDs supply Red Alert 2, not Yuri's Revenge."
+  CD_SOURCE=1
+  LINUX64=1
+fi
+if [ "$LINUX64" = 1 ]; then
+  [ "$MAC" = 0 ] && [ "$NATIVE" = 1 ] && [ "$(uname -m)" = x86_64 ] && [ "$GAMES" != yr ] ||
+    fail "the 64-bit build requires x86-64 Linux and targets base Red Alert 2."
   GAMES=ra2
-  CD_LINUX64=1
 fi
 STEP=0; STEPS=$((1 + 4 * $(set -- $GAMES; echo $#)))
 if [ "$CD_SETUP" = 1 ] || [ ! -e game ]; then STEPS=$((STEPS + 1)); fi
@@ -98,7 +105,7 @@ if [ "$MAC" = 1 ]; then
     ask "  Install ${need[*]} with Homebrew?" || fail "${need[*]} are required."
     brew install "${need[@]}"
   fi
-elif [ "$CD_LINUX64" = 1 ]; then
+elif [ "$LINUX64" = 1 ]; then
   for t in cc cmake ninja python3 pkg-config; do
     have "$t" || fail "install $t before running setup."
   done
@@ -193,10 +200,10 @@ else
     fail "Python could not make its venv for pefile and capstone: install python3-venv (Debian, Ubuntu) or uv, then run setup again."
 fi
 
-# The toolkit: PCRECOMP, else ../pcrecomp, else ../tools (where older setups
-# put it), else ../pcrecomp is cloned.
+# Prefer the bundled toolkit, then look for the legacy sibling folders.
 if [ -z "$PCRECOMP" ]; then
-  if [ ! -d ../pcrecomp ] && [ -d ../tools/runtime/native32 ]; then PCRECOMP=$(cd ../tools && pwd)
+  if [ -f pcrecomp/tools/lift/lift32.py ]; then PCRECOMP=$ROOT/pcrecomp
+  elif [ ! -d ../pcrecomp ] && [ -d ../tools/runtime/native32 ]; then PCRECOMP=$(cd ../tools && pwd)
   else PCRECOMP=$(cd .. && pwd)/pcrecomp; fi
 fi
 if [ ! -d "$PCRECOMP/runtime/native32" ]; then
@@ -300,7 +307,7 @@ for g in $GAMES; do
     name="Red Alert 2"; exe=game.exe; target=game; work=work/game; gen=src/recomp/gen_game; build=build-game
   fi
   mkdir -p "$work"
-  if [ "$CD_LINUX64" = 1 ]; then
+  if [ "$CD_SOURCE" = 1 ]; then
     cd_digest=$("$PY" -c 'from pathlib import Path; import hashlib; print(hashlib.sha256(Path("game/game.exe").read_bytes()).hexdigest())')
     if [ "$cd_digest" != "$(cat "$work/cd-source.sha256" 2>/dev/null || true)" ]; then FORCE=1; fi
     [ "$FORCE" = 0 ] || rm -f "$work/cd-source.sha256"
@@ -325,8 +332,8 @@ for g in $GAMES; do
     "$PY" run_lift.py --all --target "$target" > "$work/lift.log" 2>&1 || fail "see $work/lift.log"
     grep "lifted" "$work/lift.log" | tail -1
   fi
-  if [ "$CD_LINUX64" = 1 ]; then printf '%s\n' "$cd_digest" > "$work/cd-source.sha256"; fi
-  if [ "$CD_LINUX64" = 1 ]; then
+  if [ "$CD_SOURCE" = 1 ]; then printf '%s\n' "$cd_digest" > "$work/cd-source.sha256"; fi
+  if [ "$LINUX64" = 1 ]; then
     lbuild=build-linux64-game
     step "$name: building $lbuild/ra2 (10 to 30 minutes)"
     [ "$FORCE" = 1 ] && rm -rf "$lbuild"
@@ -335,6 +342,9 @@ for g in $GAMES; do
             -DRA2_MEM_BASE=0x100000000000ull -DWITH_FFMPEG="${WITH_FFMPEG:-1}" &&
       cmake --build "$lbuild" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
     } > "$work/build-linux64.log" 2>&1 || fail "the build failed: see $work/build-linux64.log"
+    if [ ! -e "$lbuild/ra2.ini" ] && [ ! -L "$lbuild/ra2.ini" ] && [ -f build-linux-game/ra2.ini ]; then
+      cp -p build-linux-game/ra2.ini "$lbuild/ra2.ini" || fail "could not copy the existing display settings."
+    fi
   elif [ "$NATIVE" = 1 ]; then
     os=$([ "$MAC" = 1 ] && echo macos || echo linux)
     lbuild=${build/build/build-$os}

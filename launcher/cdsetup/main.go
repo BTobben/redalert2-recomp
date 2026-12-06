@@ -548,7 +548,7 @@ func (a *installer) beginBuild(root string, discs []string, patch string, releas
 	}
 	go func() {
 		err := a.build(root, discs, patch, update)
-		if err == nil && !regularFile(hostPath(root)) {
+		if err == nil && !regularFile(filepath.Join(root, gameExecutable)) {
 			err = errors.New("De build eindigde zonder een speelbare installatie.")
 		}
 		if err == nil {
@@ -575,7 +575,11 @@ func (a *installer) build(root string, discs []string, patch string, update bool
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "setup.log")
-	cmd := buildCommand(root, path, discs, patch, update)
+	toolkit := filepath.Join(a.root, "pcrecomp")
+	if !regularFile(filepath.Join(toolkit, "tools", "lift", "lift32.py")) {
+		toolkit = ""
+	}
+	cmd := buildCommand(root, path, toolkit, discs, patch, update)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

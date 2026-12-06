@@ -112,7 +112,7 @@ func reserveBuild(root string) (func(), error) {
 	return func() { _ = syscall.CloseHandle(handle) }, nil
 }
 
-func buildCommand(root, output string, discs []string, patch string, update bool) *exec.Cmd {
+func buildCommand(root, output, toolkit string, discs []string, patch string, update bool) *exec.Cmd {
 	args := "-Yes -Games ra2"
 	if len(discs) == 2 {
 		args += " -Cd1 " + psQuote(discs[0]) + " -Cd2 " + psQuote(discs[1])
@@ -120,7 +120,11 @@ func buildCommand(root, output string, discs []string, patch string, update bool
 			args += " -CdPatch " + psQuote(patch)
 		}
 	}
-	worker := "$env:RECOMP_LAUNCHER = '1'\n" +
+	environment := "$env:RECOMP_LAUNCHER = '1'\n"
+	if toolkit != "" {
+		environment += "$env:PCRECOMP = " + psQuote(toolkit) + "\n"
+	}
+	worker := environment +
 		"$log = " + psQuote(output) + "\n" +
 		"try {\n" +
 		"  $global:LASTEXITCODE = 0\n" +

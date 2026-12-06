@@ -2,7 +2,7 @@
 
 [English](install-and-update.md) · Nederlands
 
-Gebruik de ZIP voor **Windows x64** of **Linux x86-64** uit de [Releases van deze fork](https://github.com/BTobben/redalert2-recomp/releases). De ZIP bevat de setup, updater en bouwbestanden. Recomp wordt op je pc gebouwd met je eigen spelbestanden. Voor een nieuwe cd-installatie heb je de originele Engelstalige **Allied**- en **Soviet**-cd van Red Alert 2 nodig, als schijf, uitgepakte map of ISO/MDF-image.
+Gebruik de ZIP voor **Windows x64** of **Linux x86-64** uit de [Releases van deze fork](https://github.com/BTobben/redalert2-recomp/releases/latest). De ZIP bevat de setup, updater en bouwbestanden. Recomp wordt op je pc gebouwd met je eigen spelbestanden. Voor een nieuwe cd-installatie heb je de originele Engelstalige **Allied**- en **Soviet**-cd van Red Alert 2 nodig, als schijf, uitgepakte map of ISO/MDF-image.
 
 Pak de hele ZIP uit en laat alle bestanden bij elkaar. Open op Windows `RedAlert2-Setup.exe`. Open op Linux `RedAlert2-Setup-Linux`. Als je archiefprogramma het uitvoerbare kenmerk heeft weggelaten, open dan een terminal in de uitgepakte map en voer het volgende uit.
 
@@ -28,6 +28,8 @@ De wizard opent lokaal in je browser. Houd die open tijdens het bouwen. Reservee
 ![Installatie afgerond met de knop Spelen](screenshots/cdsetup/04-installatie-klaar.png)
 
 ## Bestaande Recomp-installatie updaten
+
+Je kunt rechtstreeks bijwerken vanaf de originele Recomp v0.1.4 of een eerdere releasekandidaat van deze fork. De bestaande installatie van Red Alert 2 levert de spelbestanden. Op Linux bouwt Setup de 64-bit versie en neemt het de vorige beeldinstellingen over als de 64-bit versie nog geen instellingenbestand heeft.
 
 1. Sluit Red Alert 2 en pak de nieuwe ZIP uit in een eigen map. Start daar de updater.
 2. Kies **Updaten**. Selecteer de **bestaande Recomp-map** die `run_lift.py` en `game/` bevat en klik op **Locatie controleren**. Als de wizard al een map heeft gekozen, kun je die wijzigen onder **Geavanceerde instellingen → Andere map kiezen**.
