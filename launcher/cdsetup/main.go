@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,7 @@ var content embed.FS
 
 var (
 	stepPattern  = regexp.MustCompile(`^\[(\d+)/(\d+)\] (.+)`)
+	buildPattern = regexp.MustCompile(`^Build \[(\d+/\d+)\] `)
 	ansiPattern  = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 	errCancelled = errors.New("picker cancelled")
 )
@@ -44,6 +46,7 @@ type setupState struct {
 	Status           string          `json:"status"`
 	Step             int             `json:"step"`
 	Total            int             `json:"total"`
+	BuildTasks       string          `json:"buildTasks,omitempty"`
 	Caption          string          `json:"caption"`
 	StartedAt        int64           `json:"startedAt"`
 	Log              []string        `json:"log"`
@@ -633,6 +636,11 @@ func (a *installer) build(root string, discs []string, patch string, update bool
 	toolkit := filepath.Join(a.root, "pcrecomp")
 	if !regularFile(filepath.Join(toolkit, "tools", "lift", "lift32.py")) {
 		toolkit = ""
+	} else if runtime.GOOS == "windows" {
+		toolkit, err = stageBundledToolkit(root, toolkit)
+		if err != nil {
+			return fmt.Errorf("Could not prepare the bundled build tools: %w", err)
+		}
 	}
 	cmd := buildCommand(root, path, toolkit, discs, patch, update)
 	if err := cmd.Start(); err != nil {
@@ -718,6 +726,9 @@ func (a *installer) record(line string) {
 		a.state.Step, _ = strconv.Atoi(m[1])
 		a.state.Total, _ = strconv.Atoi(m[2])
 		a.state.Caption = m[3]
+		a.state.BuildTasks = ""
+	} else if m := buildPattern.FindStringSubmatch(line); m != nil {
+		a.state.BuildTasks = m[1]
 	}
 	if len(a.state.Log) == 160 {
 		copy(a.state.Log, a.state.Log[1:])

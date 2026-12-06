@@ -777,7 +777,11 @@ func (v *winWizard) refresh() {
 		switch {
 		case state.Status == "running":
 			elapsed := time.Since(time.Unix(state.StartedAt, 0)).Truncate(time.Second)
-			status = fmt.Sprintf("%s  ·  %s", state.Caption, elapsed)
+			status = state.Caption
+			if state.BuildTasks != "" {
+				status += "  ·  " + state.BuildTasks + v.tr(" build tasks", " bouwtaken")
+			}
+			status += "  ·  " + elapsed.String() + v.tr(" elapsed", " verstreken")
 		case state.Status == "error":
 			status = state.Error
 		case state.HDError != "":

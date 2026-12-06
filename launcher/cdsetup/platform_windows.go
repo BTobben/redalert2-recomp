@@ -76,11 +76,13 @@ func buildCommand(root, output, toolkit string, discs []string, patch string, up
 	if toolkit != "" {
 		environment += "$env:PCRECOMP = " + psQuote(toolkit) + "\n"
 	}
+	// Close the output file after each record so the wizard sees a single
+	// newly completed compile task even when the next task takes minutes.
 	worker := environment +
 		"$log = " + psQuote(output) + "\n" +
 		"try {\n" +
 		"  $global:LASTEXITCODE = 0\n" +
-		"  & " + psQuote(filepath.Join(root, "tools", "setup.ps1")) + " " + args + " *>&1 | Out-File -LiteralPath $log -Encoding utf8 -Width 4000\n" +
+		"  & " + psQuote(filepath.Join(root, "tools", "setup.ps1")) + " " + args + " *>&1 | ForEach-Object { $_ | Out-File -LiteralPath $log -Encoding utf8 -Width 4000 -Append }\n" +
 		"  exit $LASTEXITCODE\n" +
 		"} catch { $_.ToString() | Out-File -LiteralPath $log -Encoding utf8 -Append; exit 1 }"
 	if update {

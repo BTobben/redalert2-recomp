@@ -71,7 +71,9 @@ function Exec([string[]]$cmd, [bool]$BuildDiagnostics = $false) {
   & $cmd[0] @rest 2>&1 | ForEach-Object {
     $line = "$_"
     Log $line
-    if ($BuildDiagnostics -and $line -match '^(Compiling with|Recreating the generated|MSVC ran out|Retrying with lower|CMake Error)|\b(?:fatal )?error (?:[A-Z]+[0-9]+|:)') {
+    if ($BuildDiagnostics -and $line -match '^\[\d+/\d+\] ') {
+      Write-Host "Build $line"
+    } elseif ($BuildDiagnostics -and $line -match '^(Compiling with|Recreating the generated|MSVC ran out|Retrying with lower|CMake Error)|\b(?:fatal )?error (?:[A-Z]+[0-9]+|:)') {
       Write-Host $line
     }
   }
@@ -93,7 +95,7 @@ if ($CdSetup -or (Test-Path 'game\.recomp-cd.json')) {
 } else {
   Say "You need your installed copy of Red Alert 2 and Yuri's Revenge (the Steam build) and about 6 GB free."
 }
-Say "The function catalog, the lift and the build take 30 to 60 minutes per game, once."
+Say "A full build can take several hours on slower PCs. Updates reuse compatible build files."
 
 # ---------------------------------------------------------------- tools
 Step 1 "Checking the tools the pipeline needs"
@@ -297,7 +299,7 @@ foreach ($g in $Targets) {
 
   if ($CdTarget) { Set-Content -LiteralPath $cdStamp -Value $cdHash -Encoding ASCII }
 
-  Step $n "$($g.Name): building $($g.Build)\ra2.exe (10 to 30 minutes)"; $n++
+  Step $n "$($g.Name): building $($g.Build)\ra2.exe"; $n++
   # Always: the build only compiles what changed (seconds when nothing did),
   # so a pulled fix to the host reaches ra2.exe.
   Run "Compiling" ($pyargs + @('tools/windows_build.py', $g.Build, $g.Target)) $true
