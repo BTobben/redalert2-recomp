@@ -160,6 +160,11 @@ texture and colour. Small images and indexed SHP frames use the CPU.
 If a GPU result fails validation, the wizard regenerates that image with
 the offline 2× CPU filter. **Advanced settings → Prepare HD artwork**
 offers a method selection, an optional custom PNG folder and a skip option.
+On a CPU-only system, new game packs use the compact offline filter for large
+opaque images. Select **Compact learned filter · CPU, offline** to use that
+method on any system. **Artwork previews** compares locally generated menu
+images and flat terrain templates. The terrain exports are for visual review.
+See the [visual comparison](docs/visual-comparison.md) for examples.
 
 Generated game artwork lives under `hd-textures/game-artwork/`. At install
 time Recomp saves the changed 2× sprite pixels and their corner masks. It
@@ -172,7 +177,8 @@ The source setup scripts run the same preparation for Red Alert 2 when the
 installer or Go 1.22 is available. To prepare it separately from compiling
 the game, run the installer with `--prepare-hd PATH`, where `PATH` is the
 Recomp directory that contains `game/`. Use `--hd-method cpu` to select
-offline CPU preparation. Set `RA2_HD_METHOD=off` to skip this step in
+offline CPU preparation or `--hd-method learned` for the compact filter.
+Set `RA2_HD_METHOD=off` to skip this step in
 the source setup scripts.
 
 Custom PNG exports remain in `hd-textures/` and are independent of matching

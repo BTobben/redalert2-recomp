@@ -66,7 +66,7 @@
           <fieldset id="display-options">
             <legend data-en="Display settings">Beeldinstellingen</legend>
             <label for="resolution" data-en="Battlefield resolution">Resolutie van het slagveld</label>
-            <select id="resolution"><option value="" data-en="Keep current">Huidige behouden</option><option value="auto" data-en="Automatic (recommended)">Automatisch (aanbevolen)</option><option value="800x600">800 × 600</option><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option><option value="2560x1080">2560 × 1080</option><option value="2560x1440">2560 × 1440</option><option value="3440x1440">3440 × 1440</option></select>
+            <select id="resolution"><option value="" data-en="Keep current">Huidige behouden</option><option value="auto" data-en="Automatic (recommended)">Automatisch (aanbevolen)</option><option value="800x600">800 × 600</option><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option><option value="2560x1080">2560 × 1080</option><option value="2560x1440">2560 × 1440</option><option value="3440x1440">3440 × 1440</option><option value="3840x2160">3840 × 2160</option></select>
             <label for="filter" data-en="Upscaling filter">Upscalingfilter</label>
             <select id="filter">
               <option value="sharp" data-en="Sharp (default)">Scherp (standaard)</option><option value="smooth" data-en="Smooth">Vloeiend</option>
@@ -186,6 +186,7 @@
       <select data-hd-method>
         <option value="auto" data-en="Automatic · recommended">Automatisch · aanbevolen</option>
         <option value="cpu" data-en="Scale2x · CPU, offline">Scale2x · CPU, offline</option>
+        <option value="learned" data-en="Compact learned filter · CPU, offline">Lichtgewicht filter · CPU, offline</option>
         <option value="vulkan" data-en="Real-ESRGAN · Vulkan">Real-ESRGAN · Vulkan</option>
         <option value="off" data-en="Skip HD artwork">HD-artwork overslaan</option>
       </select>
@@ -197,6 +198,16 @@
       </div>
       <button type="button" data-hd-run hidden data-en="Prepare HD artwork now">HD-artwork nu voorbereiden</button>
       <p data-hd-status role="status" hidden></p>
+      <details data-preview-details>
+        <summary data-en="Artwork previews">Beeldproeven</summary>
+        <p data-en="Compare a city road and a dirt road at 2×, or export the original menu illustration with an edge guide for a local image editor.">Vergelijk een stadsweg en een zandweg op 2×, of exporteer de illustratie uit het hoofdmenu met een contourbeeld voor een lokale beeldbewerker.</p>
+        <p data-en="These previews are generated locally on the CPU for visual comparison.">De CPU maakt deze voorbeelden lokaal voor een beeldvergelijking.</p>
+        <label><input type="checkbox" data-preview-terrain> <span data-en="Prepare terrain previews">Terreinproeven voorbereiden</span></label>
+        <label><input type="checkbox" data-preview-menu> <span data-en="Prepare menu artwork and edge guide">Menu-artwork en contourbeeld voorbereiden</span></label>
+        <button type="button" data-preview-run hidden data-en="Prepare selected previews now">Gekozen beeldproeven nu voorbereiden</button>
+        <p data-preview-status role="status" hidden></p>
+        <div data-preview-results hidden></div>
+      </details>
     </details>
   </template>
 </body>

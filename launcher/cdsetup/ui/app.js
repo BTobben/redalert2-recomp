@@ -52,12 +52,29 @@ const hdViews = ["install", "update"].map(name => {
   panel.querySelector('[data-hd-label="method"]').htmlFor = method.id;
   const gpuInfo = panel.querySelector("[data-hd-gpu]");
   return {name, source, method, gpuInfo, browse, run: panel.querySelector("[data-hd-run]"),
-    status: panel.querySelector("[data-hd-status]"), details: panel.querySelector("details")};
+    status: panel.querySelector("[data-hd-status]"), details: panel.querySelector("details"),
+    terrain: panel.querySelector("[data-preview-terrain]"), menu: panel.querySelector("[data-preview-menu]"),
+    previewDetails: panel.querySelector("[data-preview-details]"), previewRun: panel.querySelector("[data-preview-run]"),
+    previewStatus: panel.querySelector("[data-preview-status]"), results: panel.querySelector("[data-preview-results]")};
 });
 const [hdInstall, hdUpdate] = hdViews;
 
 const languageMenu = byId("language");
 const english = new Map(Object.entries({
+  "Kies HD-artwork of een beeldproef.": "Select HD artwork or a preview.",
+  "Beeldproef voorbereiden": "Preparing artwork preview",
+  "Het originele menu-artwork kon niet worden voorbereid.": "The original menu artwork could not be prepared.",
+  "Stadsweg": "City road",
+  "Zandweg": "Dirt road",
+  "Hoofdmenu": "Main menu artwork",
+  "Bronbeeld": "Source image",
+  "Bronbeeld op 2×": "Source image at 2×",
+  "CPU-filter op 2×": "CPU filter at 2×",
+  "Lichtgewicht filter op 2×": "Compact learned filter at 2×",
+  "Contourbeeld": "Edge guide",
+  "Bestaande beeldproef gebruikt": "Existing preview reused",
+  "Lokaal opgeslagen in hd-textures/visual-previews/.": "Saved locally in hd-textures/visual-previews/.",
+  "Beeldproef kon niet worden gemaakt. Bekijk het logboek voor details.": "The preview could not be generated. See the log for details.",
   "PNG-map voorbereiden": "Reading PNG folder",
   "Kies een geldige methode voor het HD-artwork.": "Choose a valid method for HD artwork.",
   "Real-ESRGAN niet beschikbaar. Verder met CPU.": "Real-ESRGAN unavailable. Continuing on the CPU.",
@@ -163,6 +180,7 @@ function applyLanguage() {
   for (const [element, message] of labels) element.textContent = translated(message);
   for (const item of attributes) item.element.setAttribute(item.attribute, item[language]);
   if (snapshot) allied.value = translated("Allied-cd ingelezen");
+  renderVisualPreviews(current);
 }
 
 languageMenu.value = sessionStorage.getItem("setupLanguage") === "en" ? "en" : "nl";
@@ -388,7 +406,7 @@ async function applyUpdate(displayOnly, external = false) {
       byId("backup-path").textContent = result.backup;
       byId("backup-info").hidden = !result.backup;
     } else {
-      const state = await request("update", {path:verified.path, hdSource:hdUpdate.source.value.trim(), hdMethod:hdUpdate.method.value});
+      const state = await request("update", {path: verified.path, ...hdOptions(hdUpdate)});
       render(state);
       await refresh();
     }
@@ -443,9 +461,71 @@ function synchronize() {
     view.gpuInfo.hidden = view.method.value !== "vulkan";
     view.run.hidden = view.name === "install" ? !current.ready : !verified?.playable;
     view.run.disabled = block || view.method.value === "off";
+    view.terrain.disabled = view.menu.disabled = block;
+    view.previewRun.hidden = view.run.hidden;
+    view.previewRun.disabled = block || !(view.terrain.checked || view.menu.checked);
   }
   rebuild.hidden = !ready;
   rebuild.disabled = busy;
+  renderVisualPreviews(current);
+}
+
+function hdOptions(view) {
+  return {hdSource: view.source.value.trim(), hdMethod: view.method.value,
+    hdTerrain: view.terrain.checked, hdMenu: view.menu.checked};
+}
+
+function renderVisualPreviews(state) {
+  const viewName = state.update ? "update" : "install";
+  for (const view of hdViews) {
+    const matches = view.name === viewName && (!state.update || byId("location").value === state.target);
+    const results = matches && state.status === "done" ? state.visualPreviews || [] : [];
+    const signature = JSON.stringify([results, state.target, state.startedAt, languageMenu.value]);
+    if (view.results.dataset.signature === signature) continue;
+    view.results.dataset.signature = signature;
+    view.results.replaceChildren();
+    view.results.hidden = results.length === 0;
+    if (view.results.hidden) continue;
+    view.details.open = view.previewDetails.open = true;
+    if (results.some(result => !result.failed)) {
+      const location = document.createElement("p");
+      location.textContent = translated("Lokaal opgeslagen in hd-textures/visual-previews/.");
+      view.results.append(location);
+    }
+    for (const result of results) {
+      const item = document.createElement("section");
+      const heading = document.createElement("h3");
+      heading.textContent = translated({"urban-road": "Stadsweg", "dirt-road": "Zandweg", menu: "Hoofdmenu"}[result.id]);
+      item.append(heading);
+      if (result.reused || result.failed) {
+        const status = document.createElement("p");
+        status.textContent = translated(result.failed
+          ? "Beeldproef kon niet worden gemaakt. Bekijk het logboek voor details."
+          : "Bestaande beeldproef gebruikt");
+        item.append(status);
+      }
+      if (!result.failed) {
+        const grid = document.createElement("div");
+        grid.className = "preview-grid";
+        const variants = result.id === "menu"
+          ? [["source", "Bronbeeld"], ["cpu-2x", "CPU-filter op 2×"], ["learned-2x", "Lichtgewicht filter op 2×"], ["edges", "Contourbeeld"]]
+          : [["reference-2x", "Bronbeeld op 2×"], ["cpu-2x", "CPU-filter op 2×"], ["learned-2x", "Lichtgewicht filter op 2×"]];
+        for (const [variant, label] of variants) {
+          const link = document.createElement("a");
+          link.href = "api/artwork-preview?" + new URLSearchParams({set: result.id, image: variant, job: state.startedAt});
+          link.target = "_blank";
+          link.rel = "noopener";
+          const picture = document.createElement("img");
+          picture.src = link.href;
+          picture.alt = "";
+          link.append(picture, translated(label));
+          grid.append(link);
+        }
+        item.append(grid);
+      }
+      view.results.append(item);
+    }
+  }
 }
 
 function render(next) {
@@ -471,11 +551,13 @@ function render(next) {
     if (matches) {
       if (next.hdError) message = "HD-artwork afgebroken: " + next.hdError;
       else if (next.hdOutput) message = (next.hdReused ? "Bestaand HD-pakket gebruikt: " : next.hdFallback ? "HD-pakket met CPU-terugval opgeslagen in " : "HD-pakket opgeslagen in ") + next.hdOutput;
-      else if (next.hdOnly && next.status === "running") message = next.caption;
+      else if (next.hdOnly && next.status === "running" && next.caption !== "Beeldproef voorbereiden") message = next.caption;
     }
     setLabel(view.status, message);
     view.status.hidden = !message;
     if (message) view.details.open = true;
+    setLabel(view.previewStatus, matches && next.status === "running" && next.caption === "Beeldproef voorbereiden" ? next.caption : "");
+    view.previewStatus.hidden = !view.previewStatus.textContent;
   }
   synchronize();
   const running = next.status === "running";
@@ -524,7 +606,7 @@ async function refresh() {
     const state = await request("state");
     const finishedUpdate = current.update && current.status === "running" && state.status === "done";
     render(state);
-    if (finishedUpdate && screen === "update" && verified && verified.placement && !verified.playable) {
+    if (finishedUpdate && screen === "update" && !state.hdOnly && verified && !verified.playable) {
       await selectLocation(false);
       if (verified) render(state);
     }
@@ -561,7 +643,8 @@ async function build(reuse) {
   synchronize();
   notify("");
   try {
-    const next = await request("build", {reuse, useSnapshot: snapshot, discs: [allied.value, soviet.value], patch: byId("patch").value, hdSource:hdInstall.source.value.trim(), hdMethod:hdInstall.method.value});
+    const next = await request("build", {reuse, useSnapshot: snapshot, discs: [allied.value, soviet.value],
+      patch: byId("patch").value, ...hdOptions(hdInstall)});
     render(next);
     await refresh();
   } catch (error) {
@@ -584,26 +667,28 @@ hdUpdate.browse.addEventListener("click", () => choose(hdUpdate.browse));
 for (const view of hdViews) {
   view.source.addEventListener("input", synchronize);
   view.method.addEventListener("change", synchronize);
-  view.run.addEventListener("click", async () => {
+  for (const checkbox of [view.terrain, view.menu]) checkbox.addEventListener("change", synchronize);
+  const prepareNow = async previewOnly => {
     if (busy) return;
     busy = true;
     synchronize();
     try {
-      const next = await request("hd-assets", {
-        path: view.name === "update" ? verified.path : "",
-        hdSource: view.source.value.trim(),
-        hdMethod: view.method.value
-      });
+      const options = hdOptions(view);
+      if (previewOnly) options.hdMethod = "off";
+      const next = await request("hd-assets", {path: view.name === "update" ? verified.path : "", ...options});
       render(next);
       await refresh();
     } catch (error) {
-      setLabel(view.status, error.message);
-      view.status.hidden = false;
+      const status = previewOnly ? view.previewStatus : view.status;
+      setLabel(status, error.message);
+      status.hidden = false;
     } finally {
       busy = false;
       synchronize();
     }
-  });
+  };
+  view.run.addEventListener("click", () => prepareNow(false));
+  view.previewRun.addEventListener("click", () => prepareNow(true));
 }
 for (const field of [allied, soviet]) field.addEventListener("input", synchronize);
 

@@ -5,6 +5,13 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## Fork release 0.1.4
+
+- Windows x64 and Linux x86-64 setup can install the base game from local retail CDs, folders or images, and update a compatible Recomp installation with source backups.
+- Setup prepares and reuses local HD artwork for supported SHP sprites and menu or loading images. New packs use Real-ESRGAN for eligible images on a discrete Vulkan GPU, or a compact offline CPU filter. Small and indexed artwork preserves transparency and team colours.
+- The wizard offers 4K battlefield resolution and local menu and terrain comparisons. The terrain comparisons are offline exports.
+- The Linux presenter adds pointer-centred battlefield zoom, rebindable zoom keys, separate HUD scaling, a zoom-aware minimap outline and experimental motion interpolation.
+
 ## [0.1.4] - 2026-11-21
 
 ### Added

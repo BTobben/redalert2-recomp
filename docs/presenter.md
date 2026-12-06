@@ -339,8 +339,8 @@ steps over 120 ms. Near a map edge the crop stops at the available image.
 The guest resolution stays fixed. Above a 1080-line game mode, the Linux host
 lays out the sidebar at 1080 lines and scales the sidebar and command bar to the
 display. Clicks and drag selection use the coordinates of the visible map and HUD.
-The Keyboard Options window includes separate buttons for rebinding Zoom in
-and Zoom out. Escape cancels a binding change. With menus open, the wheel
+Under **Customize Keyboard → Interface**, select **Zoom In** or **Zoom Out**
+to rebind the map zoom keys. Escape cancels a binding change. With menus open, the wheel
 navigates lists and drop-downs.
 
 Smooth scaling averages multiple samples from local HD sprites and vehicles

@@ -44,4 +44,12 @@ The wizard opens locally in your browser. Select **English** in the language pic
 
 After a successful build, the wizard prepares artwork from your local game files. It reuses a complete pack when the sources and processing settings match. Automatic mode uses Real-ESRGAN for large opaque images on a supported discrete Vulkan GPU. The wizard mixes the 2× result with the source artwork to retain its texture and colour. Small images and indexed sprites use the CPU to preserve fine edges, transparency and team colours. The offline 2× CPU filter also handles any image the GPU cannot process or that fails validation. To choose another method or skip preparation, open **Advanced settings → Prepare HD artwork**. Recomp loads the generated artwork from `hd-textures/game-artwork/`.
 
+For a new game pack, Automatic uses the compact filter when no supported discrete GPU is found. Choose **Compact learned filter · CPU, offline** to select it yourself. It prepares large opaque images with a 2× filter trained on synthetic artwork. Its 3,400 bytes of coefficients are built into Setup. It needs no model download, Python installation or GPU. Source selection and the local artwork cache work the same way as for the other methods. Small icons and indexed sprites use their existing filters.
+
+### Artwork previews
+
+Open **Advanced settings → Prepare HD artwork → Artwork previews** in either Install or Update. Tick **Prepare terrain previews**, **Prepare menu artwork and edge guide**, or both. The selected previews run after a successful install or update. On an existing playable installation you can also select **Prepare selected previews now** to run them without rebuilding the game.
+
+The terrain option shows a city road and a dirt road side by side with their 2× CPU versions, including the compact learned filter. The menu option exports the original radar illustration, two 2× CPU versions and an edge guide at the source resolution for a local image editor. Select an image to open its full-size PNG. The wizard reads your installed game assets and saves the results under `hd-textures/visual-previews/`. It reuses verified files for the same source artwork. These previews are for comparison and editing. The game loads supported HD artwork from its separate game pack.
+
 The screenshots show the Linux wizard with example paths and test files. The Windows wizard uses the same screens and can also offer shortcut and installation-location options.

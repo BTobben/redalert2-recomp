@@ -26,15 +26,16 @@ import (
 )
 
 const (
-	hdScale       = 2
-	hdModel       = "realesr-animevideov3"
-	hdVersion     = "v0.2.5.0"
-	hdCacheDir    = "hd-textures"
-	hdGPURecipe   = hdVersion + "/" + hdModel + "/2x/isolated-source-alpha/v2"
-	hdBlendRecipe = hdGPURecipe + "/source-blend50/v1"
-	hdArchiveMax  = 64 << 20
-	hdCPURecipe   = "scale2x/v1/source-alpha"
-	hdGameRecipe  = "edge2x/v1/source-alpha"
+	hdScale         = 2
+	hdModel         = "realesr-animevideov3"
+	hdVersion       = "v0.2.5.0"
+	hdCacheDir      = "hd-textures"
+	hdGPURecipe     = hdVersion + "/" + hdModel + "/2x/isolated-source-alpha/v2"
+	hdBlendRecipe   = hdGPURecipe + "/source-blend50/v1"
+	hdArchiveMax    = 64 << 20
+	hdCPURecipe     = "scale2x/v1/source-alpha"
+	hdGameRecipe    = "edge2x/v1/source-alpha"
+	hdLearnedRecipe = "learned-edge2x/v1/source-alpha"
 )
 
 type hdAsset struct {
@@ -58,15 +59,18 @@ type hdManifest struct {
 }
 
 type hdRequest struct {
-	HDSource string `json:"hdSource"`
-	HDMethod string `json:"hdMethod"`
+	HDSource  string `json:"hdSource"`
+	HDMethod  string `json:"hdMethod"`
+	HDTerrain bool   `json:"hdTerrain"`
+	HDMenu    bool   `json:"hdMenu"`
 }
 
 func (q hdRequest) checked() (hdRequest, error) {
 	switch q.HDMethod {
 	case "off":
-		return hdRequest{HDMethod: "off"}, nil
-	case "", "auto", "cpu", "vulkan":
+		q.HDSource = ""
+		return q, nil
+	case "", "auto", "cpu", "learned", "vulkan":
 	default:
 		return hdRequest{}, errors.New("Kies een geldige methode voor het HD-artwork.")
 	}
@@ -352,7 +356,7 @@ func colorDistance(a, b color.NRGBA) int {
 	return abs(int(a.R)-int(b.R)) + 2*abs(int(a.G)-int(b.G)) + abs(int(a.B)-int(b.B))
 }
 
-func renderHDWithCPU(data []byte, output string, smoothEdges bool) error {
+func renderHDWithCPU(data []byte, output string, smoothEdges, learned bool) error {
 	src, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -362,7 +366,11 @@ func renderHDWithCPU(data []byte, output string, smoothEdges bool) error {
 		return err
 	}
 	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
-	err = encoder.Encode(f, scaleArtwork(src, smoothEdges))
+	if learned {
+		err = encoder.Encode(f, scaleLearnedArtwork(src))
+	} else {
+		err = encoder.Encode(f, scaleArtwork(src, smoothEdges))
+	}
 	return errors.Join(err, f.Close())
 }
 
@@ -401,7 +409,7 @@ func renderHDWithVulkan(cache, stage, in, out string, pending map[string]hdAsset
 		if err != nil {
 			return 0, err
 		}
-		if err := renderHDWithCPU(data, output, blend); err != nil {
+		if err := renderHDWithCPU(data, output, blend, false); err != nil {
 			return 0, fmt.Errorf("%s: %w", pending[key].Name, err)
 		}
 	}
@@ -453,6 +461,9 @@ func generateArtworkPack(cache string, q hdRequest, sourceID string, indexed []h
 	if sourceID != "" {
 		model, cpuRecipe = "edge2x", hdGameRecipe
 	}
+	if q.HDMethod == "learned" {
+		model = hdLearnedRecipe
+	}
 	if q.HDMethod == "vulkan" {
 		model = hdModel
 		if err := os.Mkdir(in, 0700); err != nil {
@@ -490,23 +501,28 @@ func generateArtworkPack(cache string, q hdRequest, sourceID string, indexed []h
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		useGPU := q.HDMethod == "vulkan"
+		useLearned := q.HDMethod == "learned" && size.Width >= 128 && size.Height >= 96
 		recipe := cpuRecipe
 		var sample uint64
-		if sourceID != "" {
+		if sourceID != "" || useLearned {
 			src, err := png.Decode(bytes.NewReader(data))
 			if err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
-			sample = artworkSample(src)
-			// Small UI artwork stays on the indexed or CPU path. Large
-			// opaque PCXs are the assets that can benefit from restoration.
-			useGPU = useGPU && size.Width >= 128 && size.Height >= 96 && artworkOpaque(src)
+			if sourceID != "" {
+				sample = artworkSample(src)
+				// Small UI artwork stays on the indexed or CPU path.
+				useGPU = useGPU && size.Width >= 128 && size.Height >= 96 && artworkOpaque(src)
+			}
+			useLearned = useLearned && artworkOpaque(src)
 		}
 		if useGPU {
 			recipe = hdGPURecipe
 			if sourceID != "" {
 				recipe = hdBlendRecipe
 			}
+		} else if useLearned {
+			recipe = hdLearnedRecipe
 		}
 		hasher := sha256.New()
 		io.WriteString(hasher, recipe+"\x00")
@@ -532,7 +548,7 @@ func generateArtworkPack(cache string, q hdRequest, sourceID string, indexed []h
 		if len(pending) == 1 {
 			progress("HD-afbeeldingen maken op de CPU")
 		}
-		if err := renderHDWithCPU(data, filepath.Join(out, key), sourceID != ""); err != nil {
+		if err := renderHDWithCPU(data, filepath.Join(out, key), sourceID != "", useLearned); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		return nil
@@ -607,15 +623,16 @@ func prepareHDFromCLI(path, method string) error {
 }
 
 func (a *installer) prepareHD(root string, q hdRequest) {
-	if q.HDMethod == "off" {
-		return
-	}
 	progress := func(caption string) {
 		a.mu.Lock()
 		a.state.Caption = caption
 		a.state.Step, a.state.Total = 0, 0
 		a.mu.Unlock()
 		a.record(caption)
+	}
+	a.prepareVisualPreviews(root, q, progress)
+	if q.HDMethod == "off" {
+		return
 	}
 	output, count, reused, fellBack, err := prepareArtwork(root, q, progress)
 	a.mu.Lock()
@@ -677,6 +694,9 @@ func prepareArtwork(root string, q hdRequest, progress func(string)) (output str
 	}
 	if q.HDMethod == "" || q.HDMethod == "auto" {
 		q.HDMethod = preferredHDMethod()
+		if q.HDMethod == "cpu" && sourceID != "" {
+			q.HDMethod = "learned"
+		}
 	}
 	var gpuFallbacks int
 	count, gpuFallbacks, err = generateArtworkPack(cache, q, sourceID, indexed.assets, progress)
@@ -706,8 +726,8 @@ func (a *installer) startHDAssets(w http.ResponseWriter, r *http.Request) {
 		reject(w, 400, err.Error())
 		return
 	}
-	if hd.HDMethod == "off" {
-		reject(w, 400, "Kies een methode om HD-artwork voor te bereiden.")
+	if hd.HDMethod == "off" && !hd.HDTerrain && !hd.HDMenu {
+		reject(w, 400, "Kies HD-artwork of een beeldproef.")
 		return
 	}
 	a.mu.Lock()
@@ -735,9 +755,13 @@ func (a *installer) startHDAssets(w http.ResponseWriter, r *http.Request) {
 	}
 	a.state.Target, a.state.Update = root, q.Path != ""
 	a.state.HDOnly, a.state.HDOutput, a.state.HDError, a.state.HDFallback, a.state.HDReused = true, "", "", false, false
+	a.state.VisualPreviews = nil
 	a.state.Log, a.state.Error = []string{}, ""
 	a.state.Step, a.state.Total = 0, 0
 	a.state.StartedAt, a.state.Caption = time.Now().Unix(), "HD-artwork voorbereiden"
+	if hd.HDMethod == "off" {
+		a.state.Caption = "Beeldproef voorbereiden"
+	}
 	a.state.Status = "running"
 	go func() {
 		a.prepareHD(root, hd)

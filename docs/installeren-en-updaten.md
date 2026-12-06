@@ -44,4 +44,12 @@ De wizard opent lokaal in je browser. Houd die open tijdens het bouwen. Reservee
 
 Na een geslaagde installatie of update bereidt de wizard het pakket uit je lokale spelbestanden voor. Een geldig bestaand pakket wordt hergebruikt. Op een geschikte losse Vulkan-GPU gebruikt de wizard Real-ESRGAN voor grote ondoorzichtige afbeeldingen. De wizard mengt het 2×-resultaat met het bronartwork om textuur en kleuren te behouden. Kleine afbeeldingen en geïndexeerde sprites worden op de CPU verwerkt. Als een GPU-resultaat de kwaliteitscontrole niet doorstaat, maakt de wizard die afbeelding opnieuw met de lokale 2×-CPU-methode. Onder **Geavanceerde instellingen → HD-artwork voorbereiden** kun je de methode kiezen of voorbereiding overslaan. Het spel laadt het resultaat uit `hd-textures/game-artwork/`.
 
+Voor een nieuw spelpakket gebruikt Automatisch het lichtgewicht filter als er geen geschikte losse GPU is. Kies **Lichtgewicht filter · CPU, offline** om die methode zelf te selecteren. Het bereidt grote ondoorzichtige beelden voor met een 2×-filter dat op synthetische vormen is getraind. De 3.400 bytes aan coëfficiënten zitten in Setup. Je hebt hiervoor geen modeldownload, Python of GPU nodig. Setup kiest de bronbestanden en bewaart de uitvoer op dezelfde manier als bij de andere methodes. Kleine iconen en geïndexeerde sprites behouden hun bestaande filters.
+
+### Beeldproeven
+
+Open **Geavanceerde instellingen → HD-artwork voorbereiden → Beeldproeven** bij Installeren of Bijwerken. Vink **Terreinproeven voorbereiden**, **Menu-artwork en contourbeeld voorbereiden** of beide aan. De wizard voert de gekozen proeven uit na een geslaagde installatie of update. Bij een speelbare installatie kun je ook **Gekozen beeldproeven nu voorbereiden** kiezen om de proeven zonder een nieuwe build uit te voeren.
+
+De terreinproef toont een stadsweg en een zandweg naast hun 2×-CPU-versies, waaronder het lichtgewicht filter. De menuproef exporteert de originele radarillustratie, twee 2×-CPU-versies en een contourbeeld op bronresolutie voor een lokale beeldbewerker. Klik op een afbeelding voor de PNG op volledig formaat. De wizard leest je eigen spelbestanden en slaat de resultaten op in `hd-textures/visual-previews/`. Bij dezelfde bronafbeeldingen gebruikt hij eerder gecontroleerde bestanden opnieuw. De proefbeelden zijn bedoeld voor vergelijking en bewerking. De game laadt ondersteund HD-artwork uit het afzonderlijke spelpakket.
+
 De screenshots tonen dezelfde wizard met voorbeeldpaden en testbestanden.

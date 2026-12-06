@@ -376,6 +376,12 @@ pre { margin: 7px 0 0; padding: 10px; background: #181315; border: 1px solid #6d
 }
 .location-field { display: flex; gap: 8px; margin-top: 6px; }
 .location-field button { flex-shrink: 0; }
+[data-preview-details] label { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+[data-preview-details] input[type="checkbox"] { width: auto; height: auto; margin: 0; }
+[data-preview-run] { margin-top: 6px; }
+.preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
+.preview-grid a { display: grid; gap: 5px; }
+.preview-grid img { display: block; width: 100%; aspect-ratio: 2; object-fit: contain; background: #10191e; }
 #update-status { border-left: 2px solid var(--amber); padding-left: 10px; }
 @media (max-width: 540px) {
   .installer[data-screen=home] { grid-template: 40px minmax(375px, 56vh) / minmax(0, 1fr) minmax(112px, 28%); }

@@ -35,26 +35,27 @@ var (
 )
 
 type setupState struct {
-	Candidates       []string `json:"candidates,omitempty"`
-	Preferred        string   `json:"preferred,omitempty"`
-	Root             string   `json:"root"`
-	Update           bool     `json:"update"`
-	Target           string   `json:"target,omitempty"`
-	Backup           string   `json:"backup,omitempty"`
-	Status           string   `json:"status"`
-	Step             int      `json:"step"`
-	Total            int      `json:"total"`
-	Caption          string   `json:"caption"`
-	StartedAt        int64    `json:"startedAt"`
-	Log              []string `json:"log"`
-	Error            string   `json:"error"`
-	Ready            bool     `json:"ready"`
-	SourcesAvailable bool     `json:"sourcesAvailable"`
-	HDReused         bool     `json:"hdReused,omitempty"`
-	HDOnly           bool     `json:"hdOnly,omitempty"`
-	HDOutput         string   `json:"hdOutput,omitempty"`
-	HDError          string   `json:"hdError,omitempty"`
-	HDFallback       bool     `json:"hdFallback,omitempty"`
+	Candidates       []string        `json:"candidates,omitempty"`
+	Preferred        string          `json:"preferred,omitempty"`
+	Root             string          `json:"root"`
+	Update           bool            `json:"update"`
+	Target           string          `json:"target,omitempty"`
+	Backup           string          `json:"backup,omitempty"`
+	Status           string          `json:"status"`
+	Step             int             `json:"step"`
+	Total            int             `json:"total"`
+	Caption          string          `json:"caption"`
+	StartedAt        int64           `json:"startedAt"`
+	Log              []string        `json:"log"`
+	Error            string          `json:"error"`
+	Ready            bool            `json:"ready"`
+	SourcesAvailable bool            `json:"sourcesAvailable"`
+	HDReused         bool            `json:"hdReused,omitempty"`
+	HDOnly           bool            `json:"hdOnly,omitempty"`
+	HDOutput         string          `json:"hdOutput,omitempty"`
+	HDError          string          `json:"hdError,omitempty"`
+	HDFallback       bool            `json:"hdFallback,omitempty"`
+	VisualPreviews   []previewResult `json:"visualPreviews,omitempty"`
 }
 
 type installer struct {
@@ -72,8 +73,18 @@ func main() {
 	noBrowser := flag.Bool("no-browser", false, "show the local URL and keep the installer in this terminal")
 	probeHDGPU := flag.Bool("probe-hd-gpu", false, "check for a discrete Vulkan GPU")
 	prepareHD := flag.String("prepare-hd", "", "prepare HD artwork for this Recomp directory and exit")
-	hdMethod := flag.String("hd-method", "auto", "artwork method for -prepare-hd: auto, cpu, vulkan or off")
+	hdMethod := flag.String("hd-method", "auto", "artwork method for -prepare-hd: auto, cpu, learned, vulkan or off")
+	terrainTile := flag.String("preview-terrain", "", "export a local terrain comparison for this TMP template, for example proad03.urb")
+	terrainSource := flag.String("terrain-source", "", "original game directory or Recomp installation for -preview-terrain")
+	terrainOutput := flag.String("terrain-output", "", "output directory for -preview-terrain")
 	flag.Parse()
+	if *terrainTile != "" {
+		if err := previewTerrain(*terrainSource, *terrainOutput, *terrainTile); err != nil {
+			log.Print(err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *prepareHD != "" {
 		if err := prepareHDFromCLI(*prepareHD, *hdMethod); err != nil {
 			log.Print(err)
@@ -143,7 +154,8 @@ func run(noBrowser bool) error {
 			w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 			path := strings.TrimPrefix(r.URL.Path, prefix)
 			if strings.HasPrefix(path, "api/") {
-				if path != "api/state" && (r.Method != http.MethodPost || r.Header.Get("Origin") != origin) {
+				readOnly := path == "api/state" || path == "api/artwork-preview"
+				if !readOnly && (r.Method != http.MethodPost || r.Header.Get("Origin") != origin) {
 					reply(w, http.StatusForbidden, map[string]string{"error": "Deze actie is alleen beschikbaar in het installatievenster."})
 					return
 				}
@@ -285,6 +297,12 @@ func (a *installer) api(w http.ResponseWriter, r *http.Request, path string) {
 		a.updateAPI(w, r, path)
 	case "api/hd-assets":
 		a.startHDAssets(w, r)
+	case "api/artwork-preview":
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		a.serveVisualPreview(w, r)
 	case "api/capture":
 		a.capture(w, r)
 	case "api/build":

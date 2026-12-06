@@ -244,7 +244,7 @@ func displayChanges(root string, q updateRequest) ([]change, error) {
 	}
 	if q.Resolution != "" {
 		switch q.Resolution {
-		case "auto", "800x600", "1280x720", "1920x1080", "2560x1080", "2560x1440", "3440x1440":
+		case "auto", "800x600", "1280x720", "1920x1080", "2560x1080", "2560x1440", "3440x1440", "3840x2160":
 		default:
 			return nil, errors.New("Unknown resolution")
 		}

@@ -27,7 +27,7 @@ func TestDisplayPreservesSettings(t *testing.T) {
 	if got := activeScale(root); got != "sharp" {
 		t.Fatalf("default scaling: %s", got)
 	}
-	q := updateRequest{Resolution: "1920x1080", Scale: "integer", Window: "0"}
+	q := updateRequest{Resolution: "3840x2160", Scale: "integer", Window: "0"}
 	changes, err := displayChanges(root, q)
 	if err != nil || len(changes) != 2 {
 		t.Fatal(changes, err)
@@ -37,7 +37,7 @@ func TestDisplayPreservesSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{
-		settings:                                     "[Video]\r\nScreenWidth=1920\r\nScreenHeight=1080\r\nAllowHiResModes=yes\r\nRecompAutoSize=manual\r\n[Audio]\r\nVolume=70\r\n",
+		settings:                                     "[Video]\r\nScreenWidth=3840\r\nScreenHeight=2160\r\nAllowHiResModes=yes\r\nRecompAutoSize=manual\r\n[Audio]\r\nVolume=70\r\n",
 		filepath.Join(backup, "game", "RA2.INI"):     old,
 		filepath.Join(filepath.Dir(host), "ra2.ini"): "[present]\nscale=integer\nfullscreen=0\n",
 	} {

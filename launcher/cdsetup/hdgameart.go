@@ -85,12 +85,16 @@ func artworkInstalled(cache, source, method string) bool {
 		if manifest.Model != "edge2x" {
 			return false
 		}
+	case "learned":
+		if manifest.Model != hdLearnedRecipe {
+			return false
+		}
 	case "vulkan":
 		if manifest.Model != hdModel {
 			return false
 		}
 	default:
-		if manifest.Model != "edge2x" && manifest.Model != hdModel {
+		if manifest.Model != "edge2x" && manifest.Model != hdModel && manifest.Model != hdLearnedRecipe {
 			return false
 		}
 	}
