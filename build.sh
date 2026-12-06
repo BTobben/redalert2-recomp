@@ -22,4 +22,7 @@ if [ ! -f "$BUILD_DIR/build.ninja" ]; then
   cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
         -DCMAKE_TOOLCHAIN_FILE=cmake/clang-cl-x86.cmake -DPCRECOMP="$PCRECOMP" $CMAKE_ARGS
 fi
+if [ -n "${RA2_BUILD_PYTHON:-}" ]; then
+  exec "$RA2_BUILD_PYTHON" tools/build_progress.py "$BUILD_DIR" "$@"
+fi
 cmake --build "$BUILD_DIR" "$@"

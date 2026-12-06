@@ -73,7 +73,7 @@ function Exec([string[]]$cmd, [bool]$BuildDiagnostics = $false) {
     Log $line
     if ($BuildDiagnostics -and $line -match '^\[\d+/\d+\] ') {
       Write-Host "Build $line"
-    } elseif ($BuildDiagnostics -and $line -match '^(Compiling with|Recreating the generated|MSVC ran out|Retrying with lower|CMake Error)|\b(?:fatal )?error (?:[A-Z]+[0-9]+|:)') {
+    } elseif ($BuildDiagnostics -and $line -match '^(Build (?:progress |\[)|Compiling with|Recreating the generated|MSVC ran out|Retrying with lower|CMake Error)|\b(?:fatal )?error (?:[A-Z]+[0-9]+|:)') {
       Write-Host $line
     }
   }

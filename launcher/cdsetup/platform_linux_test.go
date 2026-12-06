@@ -50,7 +50,7 @@ func TestUpdateSavesSelectedDisplayOptionsAfterBuild(t *testing.T) {
 	}
 	release := make(chan struct{})
 	a := &installer{root: root}
-	a.beginBuild(root, nil, "", func() { close(release) }, true, backup, hdRequest{HDMethod: "off"},
+	a.beginBuild(root, nil, "", func() { close(release) }, true, func() (string, error) { return backup, nil }, hdRequest{HDMethod: "off"},
 		&updateRequest{Resolution: "1280x800", Supersampling: "4", Scale: "smooth", Window: "0"})
 	select {
 	case <-release:

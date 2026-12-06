@@ -16,7 +16,7 @@ UPSTREAM_RELEASE = "c973ad7f6e04079f89a46ad38a905bcda7070e32"
 UPDATE_PATHS = (
     "src/", "cmake/", "CMakeLists.txt", "run_lift.py", "Setup.cmd", "setup.sh",
     "build.cmd", "build.sh", "build-linux.sh", "build-macos.sh", "play.sh",
-    "tools/setup.ps1", "tools/windows_build.py", "tools/cd_install.py", "tools/cd_patch.py",
+    "tools/setup.ps1", "tools/windows_build.py", "tools/build_progress.py", "tools/cd_install.py", "tools/cd_patch.py",
 )
 PCRECOMP_REVISION = "c15bbe6280b61a04baa62157c71962578f8f2827"
 INSTALLERS = {"linux": "RedAlert2-Setup-Linux", "windows": "RedAlert2-Setup.exe"}

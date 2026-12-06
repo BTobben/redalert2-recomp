@@ -48,12 +48,12 @@
           <button type="button" id="browse-location" data-en="Browse">Map kiezen</button>
         </div>
         <p id="update-status" role="status" hidden></p>
-        <div class="bottom"><button type="submit" class="primary" id="check-location" disabled data-en="Check folder">Locatie controleren</button></div>
       </form>
+      <button id="apply-update" type="button" class="primary" disabled data-en="Update">Updaten</button>
+      <div id="update-progress-slot"></div>
       <div id="maintenance" hidden>
         <p id="patch-state" role="status"></p>
         <p id="selected-location"></p>
-        <button id="apply-update" type="button" class="primary" data-en="Update">Updaten</button>
         <details id="advanced-display">
           <summary data-en="Advanced settings">Geavanceerde instellingen</summary>
           <button type="button" class="link" id="change-location" data-en="Choose another folder">Andere map kiezen</button>
@@ -148,6 +148,7 @@
             <pre id="log" tabindex="0" aria-label="Installatielog" data-en-aria="Installation log"></pre>
           </details>
         </details>
+        <div id="install-progress-slot"></div>
         <div id="progress-box" class="progress-box" hidden>
           <div class="progress-label"><span id="phase" role="status"></span><span id="count"></span></div>
           <progress id="progress" aria-label="Installatievoortgang" data-en-aria="Installation progress"></progress>

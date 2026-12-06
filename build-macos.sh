@@ -21,4 +21,7 @@ if [ ! -f "$BUILD_DIR/build.ninja" ]; then
   # shellcheck disable=SC2086  # CMAKE_ARGS is a list of flags
   cmake -S . -B "$BUILD_DIR" -G Ninja -DPCRECOMP="$PCRECOMP" $CMAKE_ARGS
 fi
+if [ -n "${RA2_BUILD_PYTHON:-}" ]; then
+  exec "$RA2_BUILD_PYTHON" tools/build_progress.py "$BUILD_DIR" "$@"
+fi
 cmake --build "$BUILD_DIR" "$@"

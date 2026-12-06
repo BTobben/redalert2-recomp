@@ -61,11 +61,29 @@ func TestBuildTaskCounterKeepsSetupStage(t *testing.T) {
 	var a installer
 	a.record("[6/7] Red Alert 2: building build-game/ra2.exe")
 	a.record("Build [37/91] Building C object recomp_0035.c.obj")
-	if a.state.Step != 6 || a.state.Total != 7 || a.state.BuildTasks != "37/91" {
+	if a.state.Step != 6 || a.state.Total != 7 || a.state.Compile == nil || a.state.Compile.Done != 37 || a.state.Compile.Total != 91 {
 		t.Fatalf("unexpected setup progress: %+v", a.state)
 	}
 	a.record("[7/7] Making the shortcuts")
-	if a.state.Step != 7 || a.state.BuildTasks != "" {
+	if a.state.Step != 7 || a.state.Compile != nil {
 		t.Fatalf("stale build progress: %+v", a.state)
+	}
+}
+
+func TestMeasuredCompileProgress(t *testing.T) {
+	var a installer
+	a.record("[6/7] Compiling")
+	a.record("Build progress 5/91 5700 1")
+	p := a.snapshotState().Compile
+	if p == nil || p.Done != 5 || p.Total != 91 || p.Percent != 5 || p.Seconds != 5700 || p.Jobs != 1 {
+		t.Fatalf("unexpected measured progress: %+v", p)
+	}
+	a.record("Build progress 0/86 0 1")
+	if a.state.Compile.Percent != 0 || a.state.Compile.Seconds != 0 {
+		t.Fatal("retry retained its old estimate")
+	}
+	a.record("[7/7] Shortcuts")
+	if a.state.Compile != nil {
+		t.Fatal("unmeasured phase retained compiler progress")
 	}
 }

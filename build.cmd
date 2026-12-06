@@ -15,4 +15,8 @@ if defined PCRECOMP (
 ) else (
   cmake -S . -B "%BUILD_DIR%" -G Ninja "-DCMAKE_BUILD_TYPE=%BUILD_TYPE%" %CMAKE_ARGS% || exit /b 1
 )
-cmake --build "%BUILD_DIR%" %*
+if defined RA2_BUILD_PYTHON (
+  "%RA2_BUILD_PYTHON%" tools\build_progress.py "%BUILD_DIR%" %*
+) else (
+  cmake --build "%BUILD_DIR%" %*
+)

@@ -626,7 +626,7 @@ func (a *installer) prepareHD(root string, q hdRequest) {
 	progress := func(caption string) {
 		a.mu.Lock()
 		a.state.Caption = caption
-		a.state.Step, a.state.Total = 0, 0
+		a.state.Step, a.state.Total, a.state.Compile = 0, 0, nil
 		a.mu.Unlock()
 		a.record(caption)
 	}
@@ -758,7 +758,7 @@ func (a *installer) startArtwork(q artworkRequest) error {
 	a.state.HDOnly, a.state.HDOutput, a.state.HDError, a.state.HDFallback, a.state.HDReused = true, "", "", false, false
 	a.state.VisualPreviews = nil
 	a.state.Log, a.state.Error = []string{}, ""
-	a.state.Step, a.state.Total = 0, 0
+	a.state.Step, a.state.Total, a.state.Compile = 0, 0, nil
 	a.state.StartedAt, a.state.Caption = time.Now().Unix(), "HD-artwork voorbereiden"
 	if hd.HDMethod == "off" {
 		a.state.Caption = "Beeldproef voorbereiden"

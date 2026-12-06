@@ -308,7 +308,7 @@ func (v *winWizard) drawSetupButton(draw *winDrawItem) {
 	}
 	if draw.state&4 != 0 { // ODS_DISABLED
 		top, bottom = rgb(58, 46, 45), rgb(43, 34, 34)
-		text = setupDim
+		border, text = rgb(88, 77, 74), rgb(186, 171, 163)
 	} else if draw.state&1 != 0 { // ODS_SELECTED
 		top, bottom = bottom, top
 	}

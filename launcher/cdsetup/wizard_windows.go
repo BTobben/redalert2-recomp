@@ -427,8 +427,7 @@ func (v *winWizard) observeLocation(now time.Time, immediate bool) {
 			v.locationDue = now.Add(400 * time.Millisecond)
 		}
 	}
-	if immediate && input != "" {
-		v.verified = updateLocationInfo{}
+	if immediate && input != "" && !v.locationDue.IsZero() {
 		v.locationDue = now
 		v.message = ""
 	}
@@ -587,7 +586,12 @@ func (v *winWizard) command(id uintptr) {
 	path := v.target()
 	switch id {
 	case modeInstall, modeUpdate:
+		if v.updating == (id == modeUpdate) {
+			return
+		}
 		v.updating = id == modeUpdate
+		v.locationInput = ""
+		v.verified = updateLocationInfo{}
 		v.layout()
 		v.message = ""
 		if v.updating {
@@ -668,7 +672,7 @@ func (v *winWizard) command(id uintptr) {
 	case primaryAction:
 		opts := v.artworkOptions()
 		if v.updating {
-			if path == "" || v.verified.conflict != nil {
+			if path == "" || v.verified.conflict != nil || v.locationChecking || !v.locationDue.IsZero() {
 				return
 			}
 			q := v.displayOptions(path, false)
@@ -741,7 +745,14 @@ func (v *winWizard) refresh() {
 		intro = v.tr("Choose your existing Recomp folder.", "Kies de map van je bestaande Recomp-installatie.")
 		heading = v.tr("Update Recomp", "Recomp updaten")
 		primary = v.tr("Update", "Updaten")
-		ok = hasTarget && v.verified.conflict == nil
+		checking := v.locationChecking || !v.locationDue.IsZero()
+		ok = hasTarget && v.verified.conflict == nil && !checking
+		if checking {
+			primary = v.tr("Checking folder…", "Map controleren…")
+		}
+		if state.Status == "running" && matches && !state.HDOnly {
+			primary = v.tr("Updating…", "Wordt bijgewerkt…")
+		}
 	}
 	if ctrl[titleControl].text() != heading {
 		ctrl[titleControl].set(heading)
@@ -771,21 +782,33 @@ func (v *winWizard) refresh() {
 		}
 		ctrl[def.id].enabled(allowed && !busy)
 	}
-	if matches && state.Total > 0 {
-		ctrl[progressControl].send(0x406, 0, uintptr(state.Total)) // PBM_SETRANGE32
-		ctrl[progressControl].send(0x402, uintptr(state.Step), 0)  // PBM_SETPOS
-	} else {
-		ctrl[progressControl].send(0x402, 0, 0)
+	progress := state.Compile
+	measured := matches && state.Status == "running" && progress != nil
+	if measured {
+		ctrl[progressControl].send(0x406, 0, uintptr(progress.Total))
+		ctrl[progressControl].send(0x402, uintptr(progress.Done), 0)
 	}
-	ctrl[progressControl].visible(matches && state.Status == "running" && state.Total > 0)
+	ctrl[progressControl].visible(measured)
 	status := v.message
+	if v.updating && !busy && (v.locationChecking || !v.locationDue.IsZero()) {
+		status = v.locationStatus()
+	}
 	if status == "" && matches {
 		switch {
 		case state.Status == "running":
 			elapsed := time.Since(time.Unix(state.StartedAt, 0)).Truncate(time.Second)
 			status = state.Caption
-			if state.BuildTasks != "" {
-				status += "  ·  " + state.BuildTasks + v.tr(" build tasks", " bouwtaken")
+			if progress != nil {
+				status = fmt.Sprintf("%s %d%%  ·  %d/%d", v.tr("Compiling", "Compileren"), progress.Percent, progress.Done, progress.Total)
+				if progress.Seconds > 0 {
+					if progress.Seconds < 60 {
+						status += v.tr("  ·  <1 min left", "  ·  <1 min resterend")
+					} else {
+						status += fmt.Sprintf("  ·  ~%d min %s", (progress.Seconds+30)/60, v.tr("left", "resterend"))
+					}
+				} else if progress.Done < progress.Total {
+					status += v.tr("  ·  Estimating…", "  ·  Resterende tijd bepalen…")
+				}
 			}
 			status += "  ·  " + elapsed.String() + v.tr(" elapsed", " verstreken")
 		case state.Status == "error":

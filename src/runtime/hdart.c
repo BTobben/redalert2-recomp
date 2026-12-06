@@ -74,6 +74,7 @@ typedef struct shp_frame {
 typedef struct {
     uint64_t key;
     char file[69];
+    int ambiguous;
     shp_frame *frames;
 } indexed_shape;
 
@@ -163,7 +164,10 @@ static int read_art_index(const char *dir) {
             indexed_shape *shape = shapes + shape_count;
             if (sscanf(line, "S %16llx %68s", &key, shape->file) == 2 && (hex_file(shape->file, ".r2e") || hex_file(shape->file, ".shp"))) {
                 shape->key = (uint64_t)key;
-                ++shape_count;
+                int i = 0;
+                while (i < shape_count && shapes[i].key != shape->key) ++i;
+                if (i == shape_count) ++shape_count;
+                else if (strcmp(shapes[i].file, shape->file)) shapes[i].ambiguous = 1;
             }
             continue;
         }
@@ -501,6 +505,94 @@ void ra2_hd_art_copy(uint32_t dest, uint32_t source, uint32_t dest_rect, uint32_
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t le32(const uint8_t *p) { return (uint32_t)le16(p) | (uint32_t)le16(p + 2) << 16; }
 
+/* Draw the HD shell drawer once from geometric components. The game's own
+ * animation chooses the frame, draws the labels and handles input. All
+ * hosts and both offscreen and visible surfaces therefore get the same skin. */
+static uint32_t menu_skin[2];
+
+static uint8_t drawer_pixel(int frame, int x, int y) {
+    const int width = 156;
+    const int slide[] = {0,0,0,0,0,0,20,49,82,126,156,0,20,49,82,126,156};
+    int local = x - slide[frame];
+    /* Recess and two guide rails, revealed by the sliding panel. */
+    if (local < 0) {
+        if (y == 12 || y == 29) return 146;
+        if (y == 13 || y == 30) return 193;
+        if (y == 20 && x >= 7 && x <= 14) return 77;
+        return 224;
+    }
+    int cut = (y < 4 ? 4-y : y > 37 ? y-37 : 0);
+    if (local < cut+2 || local >= width-cut-2 || y < 2 || y >= 40) return 224;
+    if (y == 2 || local == cut+2) return 107;
+    if (y == 39 || local == width-cut-3) return 193;
+    int active = frame >= 2 && frame <= 4;
+    int empty = frame == 0 || frame >= 11;
+    if (empty) {
+        if (local >= 12 && local <= 25 && y == 20) return 107;
+        return 193;
+    }
+    if (local >= 6 && local <= 8 && y >= 9 && y <= 32)
+        return active ? 19 : 77;
+    if (frame == 4 && y >= 36 && y <= 37 && local >= 12 && local < width-12) return 19;
+    if (local > width-17 && local < width-9 && (y == 18 || y == 21 || y == 24)) return 107;
+    return frame == 4 ? 152 : frame == 3 ? 200 : active ? 193 : 146;
+}
+
+static uint8_t tray_pixel(int x, int y) {
+    if (y == 0 || y == 40) return 208;
+    if (x == 3 || x == 164) return 168;
+    if (y == 12 || y == 29) return 208;
+    return 239;
+}
+
+static uint64_t bytes_key(const uint8_t *p, size_t n) {
+    uint64_t key = HASH_SEED;
+    for (size_t i = 0; i < n; ++i) key = (key ^ p[i]) * HASH_MULT;
+    return key;
+}
+
+uint32_t ra2_menu_shape(uint32_t address) {
+    if (!shape_count || !address) return address;
+    const uint8_t *src = guest(address);
+    int width = le16(src + 2), count = le16(src + 6);
+    int drawer = width == 156 && count == 17;
+    if ((!drawer && !(width == 168 && count == 1)) || le16(src) || le16(src+4) != 42)
+        return address;
+    size_t header = 8 + 24 * count, pixels = (size_t)width * 42 * count;
+    static struct { uint32_t input, output; } cache[2];
+    if (cache[drawer].input == address) return cache[drawer].output;
+    uint32_t result = address;
+    /* These two stock uncompressed resources have contiguous frames. Check
+     * their directory first, then their pixels, leaving custom art intact. */
+    if (bytes_key(src, header) == (drawer ? UINT64_C(0xec6c9dab980c53cf) : UINT64_C(0x197a3902813e9f4d)) &&
+        bytes_key(src + header, pixels) == (drawer ? UINT64_C(0xaf742d21416f03a0) : UINT64_C(0x100a40214d4ce9e9))) {
+        if (!menu_skin[drawer]) {
+#ifdef _WIN32
+            uint8_t *out = malloc(header + pixels);
+#else
+            uint8_t *out = hle_alloc(header + pixels);
+#endif
+            if (out) {
+                memcpy(out, src, header);
+                for (int i = 0; i < count; ++i) {
+                    for (int y = 0; y < 42; ++y)
+                        for (int x = 0; x < width; ++x)
+                            out[header + ((size_t)i*42+y)*width+x] = drawer ? drawer_pixel(i,x,y) : tray_pixel(x,y);
+                }
+#ifdef _WIN32
+                menu_skin[drawer] = (uint32_t)(uintptr_t)out;
+#else
+                menu_skin[drawer] = hle_va(out);
+#endif
+            }
+        }
+        if (menu_skin[drawer]) result = menu_skin[drawer];
+    }
+    cache[drawer].input = address;
+    cache[drawer].output = result;
+    return result;
+}
+
 static indexed_shape *find_shape(uint32_t address, const uint8_t *data, size_t length) {
     // The title retains its shape headers alongside the frame offsets.
     static struct { uint32_t address, first_frame; uint64_t header; indexed_shape *shape; } bindings[512];
@@ -513,7 +605,7 @@ static indexed_shape *find_shape(uint32_t address, const uint8_t *data, size_t l
     for (size_t i = 0; i < length; ++i) key = (key ^ data[i]) * HASH_MULT;
     indexed_shape *found = NULL;
     for (int i = 0; i < shape_count; ++i)
-        if (shapes[i].key == key) { found = shapes + i; break; }
+        if (shapes[i].key == key && !shapes[i].ambiguous) { found = shapes + i; break; }
     bindings[slot].address = address;
     bindings[slot].header = header;
     bindings[slot].first_frame = first_frame;
@@ -748,6 +840,7 @@ void ra2_hd_shape(uint32_t dest, uint32_t address, int frame, uint32_t target_re
                    uint32_t source_rect, uint32_t clip_rect, uint32_t blitter) {
     if (!shape_count || !dest || !address || !target_rect || !source_rect || !clip_rect || !blitter ||
         mem32(dest + 16) != 2) return;
+    if (address == menu_skin[0] || address == menu_skin[1]) return;
     const uint8_t *source = (const uint8_t *)guest(address);
     const int count = le16(source + 6);
     if (le16(source) != 0 || count == 0 || count > 4096 || frame < 0 || frame >= count) return;

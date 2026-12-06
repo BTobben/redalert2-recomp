@@ -93,6 +93,11 @@ const english = new Map(Object.entries({
   "Snelkoppelingen worden bijgewerkt…": "Updating shortcuts…",
   "De doelmap is al in gebruik.": "The destination folder is already in use.",
   "Je werkt nu in de programmamap.": "You are now using the programs folder.",
+  "Installatiemap controleren…": "Checking the installation folder…",
+  "Map controleren…": "Checking folder…",
+  "Wordt bijgewerkt…": "Updating…",
+  "Compileren": "Compiling",
+  "Resterende tijd bepalen…": "Estimating time remaining…",
   "Snelkoppelingen bijgewerkt.": "Shortcuts updated.",
   "Dit INI-bestand heeft een niet-ondersteunde tekstcodering.": "This INI file uses an unsupported text encoding.",
   "Bestaande installatie": "Existing installation",
@@ -246,7 +251,6 @@ function clearLocation() {
   byId("placement-open").hidden = true;
   byId("placement-note").hidden = true;
   byId("backup-info").hidden = true;
-  byId("check-location").parentElement.hidden = false;
   setLabel(byId("update-heading"),"Kies je gamelocatie");
   byId("backup-path").textContent = "";
   byId("maintenance").hidden = true;
@@ -255,15 +259,33 @@ function clearLocation() {
   byId("update-log").hidden = true;
   for (const id of displayFields) byId(id).value = "";
 }
+let folderTimer;
+let folderGeneration = 0;
+let checkingFolder = false;
+function checkingLabel() {
+  setLabel(updateStatus, "Installatiemap controleren…");
+  updateStatus.hidden = false;
+}
 locationField.addEventListener("input", () => {
+  ++folderGeneration;
+  clearTimeout(folderTimer);
   clearLocation();
-  updateStatus.hidden = true;
+  checkingFolder = Boolean(locationField.value.trim());
+  if (checkingFolder) {
+    checkingLabel();
+    folderTimer = setTimeout(() => selectLocation(false), 400);
+  } else {
+    updateStatus.hidden = true;
+  }
   synchronize();
 });
 
-async function selectLocation(browse, prompt = true) {
-  if (busy) return;
-  busy = true;
+async function selectLocation(browse, prompt = false) {
+  if (busy || current.status === "running") return;
+  clearTimeout(folderTimer);
+  const generation = ++folderGeneration;
+  checkingFolder = true;
+  if (browse) busy = true;
   synchronize();
   try {
     if (browse) {
@@ -272,7 +294,9 @@ async function selectLocation(browse, prompt = true) {
       clearLocation();
       locationField.value = selection.path;
     }
-    const result = await request("location", {path: locationField.value});
+    checkingLabel();
+    const result = await request("location", {path: locationField.value.trim()});
+    if (generation !== folderGeneration) return;
     locationField.value = result.path;
     verified = result;
     byId("update-form").hidden = true;
@@ -281,7 +305,6 @@ async function selectLocation(browse, prompt = true) {
     byId("filter").value = result.scale || "sharp";
     byId("lossless").hidden = !result.windowsHost;
     byId("profile-exe").textContent = result.windowsHost || "";
-    byId("check-location").parentElement.hidden = true;
     setLabel(byId("update-heading"),"Bestaande installatie");
     byId("linked-game").hidden = !result.linkedGame;
     byId("linked-game").textContent = result.linkedGame ? "Game → " + result.linkedGame : "";
@@ -293,13 +316,17 @@ async function selectLocation(browse, prompt = true) {
     byId("placement-open").hidden = !(options && (options.destination || options.desktop || options.menu));
     byId("placement-note").hidden = !result.placementError;
     byId("placement-note").textContent = result.placementError || "";
-    if (prompt && !byId("placement-open").hidden) offerPlacement();
+    if (prompt && !result.conflict && !byId("placement-open").hidden) offerPlacement();
   } catch (error) {
+    if (generation !== folderGeneration) return;
     clearLocation();
     setLabel(updateStatus, error.message);
   } finally {
-    updateStatus.hidden = !updateStatus.textContent;
-    busy = false;
+    if (generation === folderGeneration) {
+      updateStatus.hidden = !updateStatus.textContent;
+      checkingFolder = false;
+    }
+    if (browse) busy = false;
     synchronize();
   }
 }
@@ -386,7 +413,7 @@ byId("external-scale").addEventListener("click", () => {
 });
 
 async function applyUpdate(displayOnly, external = false) {
-  if (busy || !verified) return;
+  if (busy || checkingFolder || !verified || (!displayOnly && verified.conflict)) return;
   busy = true;
   synchronize();
   const status = byId(displayOnly ? "display-result" : "patch-state");
@@ -450,9 +477,9 @@ function synchronize() {
   byId("browse-location").disabled = block;
   locationField.disabled = block;
   byId("candidates").disabled = block;
-  byId("check-location").disabled = block || !locationField.value.trim();
   byId("ready-display").hidden = !ready;
-  byId("apply-update").disabled = block || !verified || Boolean(verified.conflict);
+  byId("apply-update").disabled = block || checkingFolder || !verified || Boolean(verified.conflict);
+  setLabel(byId("apply-update"), checkingFolder ? "Map controleren…" : (current.update && running ? "Wordt bijgewerkt…" : "Updaten"));
   byId("display-options").disabled = block;
   byId("external-scale").disabled = block;
   byId("save-display").disabled = block || !verified || !(byId("resolution").value || byId("supersampling").value || byId("window-mode").value || byId("filter").value !== verified.scale);
@@ -575,14 +602,25 @@ function render(next) {
         : "Gebruik de originele Engelstalige cd’s of cd-images van Red Alert 2.");
 
   if (running) {
-    setLabel(byId("phase"), next.caption);
+    const box = byId("progress-box");
+    const slot = byId(jobScreen + "-progress-slot");
+    if (box.parentElement !== slot) slot.append(box);
+    setLabel(byId("phase"), next.compile ? "Compileren" : next.caption);
     const seconds = Math.max(0, Math.floor(Date.now() / 1000) - next.startedAt);
     const minutes = Math.floor(seconds / 60);
     setLabel(byId("elapsed"), "Looptijd " + minutes + ":" + String(seconds % 60).padStart(2, "0"));
-    setLabel(byId("count"), next.total ? next.step + " / " + next.total : "");
-    if (next.total > 0) {
-      progress.max = next.total;
-      progress.value = Math.max(0, next.step - 1);
+    const task = next.compile;
+    const count = task ? task.percent + "% · " + task.done + "/" + task.total : "";
+    let eta = "";
+    if (task?.seconds) {
+      const minutes = task.seconds < 60 ? "<1" : "~" + Math.round(task.seconds / 60);
+      eta = " · " + minutes + (languageMenu.value === "en" ? " min left" : " min resterend");
+    }
+    else if (task && task.done < task.total) eta = " · " + translated("Resterende tijd bepalen…");
+    byId("count").textContent = count + eta;
+    if (task) {
+      progress.max = task.total;
+      progress.value = task.done;
     } else {
       progress.removeAttribute("value");
     }
@@ -608,8 +646,8 @@ async function refresh() {
     const state = await request("state");
     const finishedUpdate = current.update && current.status === "running" && state.status === "done";
     render(state);
-    if (finishedUpdate && screen === "update" && !state.hdOnly && verified && !verified.playable) {
-      await selectLocation(false);
+    if (finishedUpdate && screen === "update" && !state.hdOnly && verified) {
+      await selectLocation(false, true);
       if (verified) render(state);
     }
     if (state.status === "running") timer = window.setTimeout(refresh, 700);

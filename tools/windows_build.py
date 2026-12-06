@@ -91,7 +91,7 @@ def compile_once(jobs, env):
 def build_host(build, target, toolkit):
     values = repair_cache(build, Path.cwd(), toolkit)
     fallback = {part for part in values.get("GEN_LOW_MEMORY_CHUNKS", "").split(";") if CHUNK_NAME.fullmatch(part)}
-    env = dict(os.environ, BUILD_DIR=str(build), PCRECOMP=str(toolkit))
+    env = dict(os.environ, BUILD_DIR=str(build), PCRECOMP=str(toolkit), RA2_BUILD_PYTHON=sys.executable)
     jobs = build_jobs()
     print(f"Compiling with {jobs} parallel job(s).", flush=True)
     # First retry limits memory pressure. A persistent heap error then lowers

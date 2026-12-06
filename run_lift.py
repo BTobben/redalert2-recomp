@@ -248,6 +248,9 @@ def hd_artwork_patches():
                 'MEM32(' + frame + '+0x80), (int)MEM32(' + frame + '+0x84), '
                 'MEM32(esp), MEM32(esp+12), edx, MEM32(esp+16)); }')
     return {
+        # Resolve the shared menu component before choosing its frame and blitter.
+        0x0049EEA4: ('{ extern uint32_t ra2_menu_shape(uint32_t); '
+                     'ebx = ra2_menu_shape(ebx); MEM32(esp+0x74) = ebx; }'),
         # Draw_Shape is about to call the normal or RLE surface blitter.
         0x0049F2DA: draw_shape(48),
         0x0049F36E: draw_shape(36),

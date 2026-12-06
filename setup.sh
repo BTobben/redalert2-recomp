@@ -299,6 +299,9 @@ if [ "$MAC" = 1 ] && [ "$NATIVE" = 0 ]; then
 fi
 
 # ---------------------------------------------------------------- each game
+export RA2_BUILD_PYTHON="$PY"
+# Keep full diagnostics and stream progress to the graphical installer.
+set -o pipefail
 T=$PCRECOMP/tools
 for g in $GAMES; do
   if [ "$g" = yr ]; then
@@ -335,28 +338,28 @@ for g in $GAMES; do
   if [ "$CD_SOURCE" = 1 ]; then printf '%s\n' "$cd_digest" > "$work/cd-source.sha256"; fi
   if [ "$LINUX64" = 1 ]; then
     lbuild=build-linux64-game
-    step "$name: building $lbuild/ra2 (10 to 30 minutes)"
+    step "$name: building $lbuild/ra2"
     [ "$FORCE" = 1 ] && rm -rf "$lbuild"
     {
       cmake -S . -B "$lbuild" -G Ninja -DRA2_TARGET="$target" -DPCRECOMP="$PCRECOMP" \
             -DRA2_MEM_BASE=0x100000000000ull -DWITH_FFMPEG="${WITH_FFMPEG:-1}" &&
-      cmake --build "$lbuild" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
-    } > "$work/build-linux64.log" 2>&1 || fail "the build failed: see $work/build-linux64.log"
+      "$PY" tools/build_progress.py "$lbuild"
+    } 2>&1 | tee "$work/build-linux64.log" || fail "the build failed: see $work/build-linux64.log"
     if [ ! -e "$lbuild/ra2.ini" ] && [ ! -L "$lbuild/ra2.ini" ] && [ -f build-linux-game/ra2.ini ]; then
       cp -p build-linux-game/ra2.ini "$lbuild/ra2.ini" || fail "could not copy the existing display settings."
     fi
   elif [ "$NATIVE" = 1 ]; then
     os=$([ "$MAC" = 1 ] && echo macos || echo linux)
     lbuild=${build/build/build-$os}
-    step "$name: building $lbuild/ra2 (10 to 30 minutes)"
+    step "$name: building $lbuild/ra2"
     # always: the build only compiles what changed, so a pulled fix reaches it
     [ "$FORCE" = 1 ] && rm -rf "$lbuild"
-    BUILD_DIR=$lbuild CMAKE_ARGS=-DRA2_TARGET=$target ./build-$os.sh > "$work/build-$os.log" 2>&1 ||
+    BUILD_DIR=$lbuild CMAKE_ARGS=-DRA2_TARGET=$target ./build-$os.sh 2>&1 | tee "$work/build-$os.log" ||
       fail "the build failed: see $work/build-$os.log"
   else
-    step "$name: building $build/ra2.exe (10 to 20 minutes)"
+    step "$name: building $build/ra2.exe"
     [ "$FORCE" = 1 ] && rm -rf "$build"
-    BUILD_DIR=$build CMAKE_ARGS=-DRA2_TARGET=$target ./build.sh > "$work/build.log" 2>&1 ||
+    BUILD_DIR=$build CMAKE_ARGS=-DRA2_TARGET=$target ./build.sh 2>&1 | tee "$work/build.log" ||
       fail "the build failed: see $work/build.log"
   fi
   if [ "$NATIVE" = 1 ]; then

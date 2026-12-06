@@ -434,17 +434,14 @@ func (a *installer) update(q updateRequest, action string) (any, int, error) {
 		release()
 		return nil, 0, setupError{400, err.Error()}
 	}
-	plan, err := sourceChanges(a.root, root)
-	if err != nil {
-		release()
-		return nil, 0, setupError{409, err.Error()}
+	prepare := func() (string, error) {
+		plan, err := sourceChanges(a.root, root)
+		if err != nil {
+			return "", err
+		}
+		return applyChanges(root, plan)
 	}
-	backup, err := applyChanges(root, plan)
-	if err != nil {
-		release()
-		return nil, 0, setupError{500, err.Error()}
-	}
-	a.beginBuild(root, nil, "", release, true, backup, hd, &q)
+	a.beginBuild(root, nil, "", release, true, prepare, hd, &q)
 	state := a.state
 	state.Log = append([]string(nil), state.Log...)
 	return state, http.StatusAccepted, nil

@@ -30,35 +30,55 @@ import (
 var content embed.FS
 
 var (
-	stepPattern  = regexp.MustCompile(`^\[(\d+)/(\d+)\] (.+)`)
-	buildPattern = regexp.MustCompile(`^Build \[(\d+/\d+)\] `)
-	ansiPattern  = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-	errCancelled = errors.New("picker cancelled")
+	stepPattern     = regexp.MustCompile(`^\[(\d+)/(\d+)\] (.+)`)
+	buildPattern    = regexp.MustCompile(`^Build \[(\d+/\d+)\] `)
+	progressPattern = regexp.MustCompile(`^Build progress (\d+)/(\d+) (\d+) (\d+)$`)
+	ansiPattern     = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+	errCancelled    = errors.New("picker cancelled")
 )
 
 type setupState struct {
-	Candidates       []string        `json:"candidates,omitempty"`
-	Preferred        string          `json:"preferred,omitempty"`
-	Root             string          `json:"root"`
-	Update           bool            `json:"update"`
-	Target           string          `json:"target,omitempty"`
-	Backup           string          `json:"backup,omitempty"`
-	Status           string          `json:"status"`
-	Step             int             `json:"step"`
-	Total            int             `json:"total"`
-	BuildTasks       string          `json:"buildTasks,omitempty"`
-	Caption          string          `json:"caption"`
-	StartedAt        int64           `json:"startedAt"`
-	Log              []string        `json:"log"`
-	Error            string          `json:"error"`
-	Ready            bool            `json:"ready"`
-	SourcesAvailable bool            `json:"sourcesAvailable"`
-	HDReused         bool            `json:"hdReused,omitempty"`
-	HDOnly           bool            `json:"hdOnly,omitempty"`
-	HDOutput         string          `json:"hdOutput,omitempty"`
-	HDError          string          `json:"hdError,omitempty"`
-	HDFallback       bool            `json:"hdFallback,omitempty"`
-	VisualPreviews   []previewResult `json:"visualPreviews,omitempty"`
+	Candidates       []string         `json:"candidates,omitempty"`
+	Preferred        string           `json:"preferred,omitempty"`
+	Root             string           `json:"root"`
+	Update           bool             `json:"update"`
+	Target           string           `json:"target,omitempty"`
+	Backup           string           `json:"backup,omitempty"`
+	Status           string           `json:"status"`
+	Step             int              `json:"step"`
+	Total            int              `json:"total"`
+	Compile          *compileProgress `json:"compile,omitempty"`
+	Caption          string           `json:"caption"`
+	StartedAt        int64            `json:"startedAt"`
+	Log              []string         `json:"log"`
+	Error            string           `json:"error"`
+	Ready            bool             `json:"ready"`
+	SourcesAvailable bool             `json:"sourcesAvailable"`
+	HDReused         bool             `json:"hdReused,omitempty"`
+	HDOnly           bool             `json:"hdOnly,omitempty"`
+	HDOutput         string           `json:"hdOutput,omitempty"`
+	HDError          string           `json:"hdError,omitempty"`
+	HDFallback       bool             `json:"hdFallback,omitempty"`
+	VisualPreviews   []previewResult  `json:"visualPreviews,omitempty"`
+}
+
+type compileProgress struct {
+	Done    int `json:"done"`
+	Total   int `json:"total"`
+	Percent int `json:"percent"`
+	Seconds int `json:"seconds"`
+	Jobs    int `json:"jobs"`
+}
+
+func taskProgress(done, total, seconds, jobs string) *compileProgress {
+	n, e1 := strconv.Atoi(done)
+	t, e2 := strconv.Atoi(total)
+	if e1 != nil || e2 != nil || n < 0 || t <= 0 || n > t || t > 1000000 {
+		return nil
+	}
+	eta, _ := strconv.Atoi(seconds)
+	workers, _ := strconv.Atoi(jobs)
+	return &compileProgress{n, t, 100 * n / t, eta, workers}
 }
 
 type installer struct {
@@ -583,18 +603,29 @@ func (a *installer) install(request installRequest) error {
 	if err != nil {
 		return setupError{http.StatusConflict, err.Error()}
 	}
-	a.beginBuild(a.root, discs, request.Patch, release, false, "", hd, nil)
+	a.beginBuild(a.root, discs, request.Patch, release, false, nil, hd, nil)
 	return nil
 }
 
 // Caller holds a.mu and the target installation lock.
-func (a *installer) beginBuild(root string, discs []string, patch string, release func(), update bool, backup string, hd hdRequest, display *updateRequest) {
+func (a *installer) beginBuild(root string, discs []string, patch string, release func(), update bool, prepare func() (string, error), hd hdRequest, display *updateRequest) {
 	a.state = setupState{
-		Candidates: a.state.Candidates, Preferred: a.state.Preferred, Root: a.root, Target: root, Update: update, Backup: backup, Status: "running", Caption: "Installatie voorbereiden", StartedAt: time.Now().Unix(),
+		Candidates: a.state.Candidates, Preferred: a.state.Preferred, Root: a.root, Target: root, Update: update, Status: "running", Caption: "Installatie voorbereiden", StartedAt: time.Now().Unix(),
 		Log: []string{}, SourcesAvailable: a.sourcesAvailable(),
 	}
 	go func() {
-		err := a.build(root, discs, patch, update)
+		var err error
+		var backup string
+		if prepare != nil {
+			a.record("Checking installation and applying update files…")
+			backup, err = prepare()
+			a.mu.Lock()
+			a.state.Backup = backup
+			a.mu.Unlock()
+		}
+		if err == nil {
+			err = a.build(root, discs, patch, update)
+		}
 		if err == nil && !regularFile(filepath.Join(root, gameExecutable)) {
 			err = errors.New("De build eindigde zonder een speelbare installatie.")
 		}
@@ -726,9 +757,13 @@ func (a *installer) record(line string) {
 		a.state.Step, _ = strconv.Atoi(m[1])
 		a.state.Total, _ = strconv.Atoi(m[2])
 		a.state.Caption = m[3]
-		a.state.BuildTasks = ""
+		a.state.Compile = nil
 	} else if m := buildPattern.FindStringSubmatch(line); m != nil {
-		a.state.BuildTasks = m[1]
+		done, total, _ := strings.Cut(m[1], "/")
+		a.state.Compile = taskProgress(done, total, "", "")
+	} else if m := progressPattern.FindStringSubmatch(line); m != nil {
+		a.state.Compile = taskProgress(m[1], m[2], m[3], m[4])
+		return
 	}
 	if len(a.state.Log) == 160 {
 		copy(a.state.Log, a.state.Log[1:])

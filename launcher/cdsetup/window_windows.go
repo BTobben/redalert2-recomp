@@ -16,6 +16,7 @@ var (
 	defWindowProc       = user32.NewProc("DefWindowProcW")
 	sendMessage         = user32.NewProc("SendMessageW")
 	setWindowText       = user32.NewProc("SetWindowTextW")
+	getWindowStyle      = user32.NewProc("GetWindowLongW")
 	getWindowText       = user32.NewProc("GetWindowTextW")
 	getWindowTextLength = user32.NewProc("GetWindowTextLengthW")
 	showWindow          = user32.NewProc("ShowWindow")
@@ -86,9 +87,13 @@ func (c winControl) text() string {
 func (c winControl) visible(on bool) {
 	cmd := uintptr(0)
 	if on {
-		cmd = 5
+		cmd = 8 // SW_SHOWNA
 	}
-	showWindow.Call(uintptr(c), cmd)
+	// Re-showing an already-visible child can take focus during a click.
+	style, _, _ := getWindowStyle.Call(uintptr(c), ^uintptr(15)) // GWL_STYLE
+	if (style&wsVisible != 0) != on {
+		showWindow.Call(uintptr(c), cmd)
+	}
 }
 func (c winControl) enabled(on bool) {
 	flag := uintptr(0)
