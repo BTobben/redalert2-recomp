@@ -38,12 +38,26 @@ static inline unsigned battlefield_size(unsigned w, unsigned h, unsigned percent
 }
 #define NRES ((int)(sizeof k_res / sizeof k_res[0]))
 
-/* Choice 0 represents a custom size inherited from the game's Options. */
-static inline int display_resolution_index(int w, int h, int automatic) {
-    if (automatic) return 1;
+enum { RES_CURRENT, RES_AUTOMATIC, RES_NATIVE, RES_SUPERSAMPLE, RES_PRESET_START };
+
+static inline int display_resolution_index(int w, int h, int mode) {
+    if (mode) return mode;
     for (int i = 0; i < NRES; ++i)
-        if (w == k_res[i][0] && h == k_res[i][1]) return i + 2;
-    return 0;
+        if (w == k_res[i][0] && h == k_res[i][1]) return i + RES_PRESET_START;
+    return RES_CURRENT;
+}
+
+/* The maximum surface supported by the desktop presenters. Scale both axes
+ * together so the detected monitor's aspect ratio is retained. */
+static inline int display_render_size(int dw, int dh, int multiplier, int *w, int *h) {
+    if (dw < 640 || dh < 480 || dw > 65535 || dh > 65535) return 0;
+    int width = dw * multiplier, height = dh * multiplier;
+    if (width > 4096) { height = (int)((long long)height * 4096 / width); width = 4096; }
+    if (height > 2160) { width = (int)((long long)width * 2160 / height); height = 2160; }
+    if (width < 640 || height < 480) return 0;
+    *w = width & ~1;
+    *h = height & ~1;
+    return 1;
 }
 
 static inline int res_plausible(int w, int h) { return w >= 320 && w <= 8192 && h >= 200 && h <= 8192; }
@@ -65,11 +79,20 @@ static inline int recommended_resolution(int dw, int dh, int modest, int *w, int
     return 1;
 }
 
-/* A recorded size follows display changes as long as it still matches the
- * game's own settings. Changing the size in the stock Options menu wins too. */
-static inline int use_auto_resolution(const char *last, int w, int h) {
-    if (!last[0]) return (!w && !h) || (w == 640 && h == 480);
-    if (!strcmp(last, "auto")) return 1;
-    int old_w, old_h;
-    return sscanf(last, "%dx%d", &old_w, &old_h) == 2 && old_w == w && old_h == h;
+/* Keep following the monitor until the game itself saves a different size. */
+static inline int resolution_preference(const char *last, int w, int h) {
+    if (!last[0]) return ((!w && !h) || (w == 640 && h == 480)) ? RES_AUTOMATIC : RES_CURRENT;
+    if (!strcmp(last, "auto")) return RES_AUTOMATIC;
+    if (!strcmp(last, "native")) return RES_NATIVE;
+    if (!strcmp(last, "supersample")) return RES_SUPERSAMPLE;
+    int old_w, old_h, mode = RES_AUTOMATIC;
+    if (!strncmp(last, "native:", 7)) { mode = RES_NATIVE; last += 7; }
+    else if (!strncmp(last, "supersample:", 12)) { mode = RES_SUPERSAMPLE; last += 12; }
+    return sscanf(last, "%dx%d", &old_w, &old_h) == 2 && old_w == w && old_h == h ? mode : RES_CURRENT;
+}
+
+static inline void format_resolution_preference(char *out, size_t size, int w, int h, int mode) {
+    if (mode == RES_CURRENT) snprintf(out, size, "manual");
+    else snprintf(out, size, "%s%dx%d",
+                  mode == RES_NATIVE ? "native:" : mode == RES_SUPERSAMPLE ? "supersample:" : "", w, h);
 }

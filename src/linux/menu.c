@@ -70,13 +70,13 @@ static void set_zoom(int percent) {
     fprintf(stderr, "[display] battlefield zoom %d%%\n", percent);
 }
 
-enum { ID_ZOOM = 700, ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 498, ID_DISPLAY = 499, ID_HDVOX = 500, ID_MOD = 600 };
+enum { ID_ZOOM = 700, ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 496, ID_HDVOX = 500, ID_MOD = 600 };
 
 static const char *const k_scale[] = { "sharp", "smooth", "crt", "nearest", "integer" };
 static const char *const k_scale_label[] = { "Sharp (default)", "Smooth", "CRT", "Nearest", "Integer" };
-static hle_menu_item_t g_zoom[5], g_main[9], g_scale[5], g_bars[2], g_hd[4], g_res[NRES + 2], g_mods[MAX_MENU_MODS + 1];
-static char g_res_label[NRES + 1][40], g_mod_names[MAX_MENU_MODS][128];
-static int g_nmods, g_display_w, g_display_h;
+static hle_menu_item_t g_zoom[5], g_main[9], g_scale[5], g_bars[2], g_hd[4], g_res[NRES + 3], g_mods[MAX_MENU_MODS + 1];
+static char g_res_label[NRES + 2][40], g_mod_names[MAX_MENU_MODS][128];
+static int g_nmods;
 static void (*g_save)(void);
 #if RA2_ZOOM_INPUT
 void ra2_set_display_ui_scale(int index) {
@@ -129,7 +129,7 @@ static void ini_set(const char *path, const char *sec, const char *key, const ch
     free(in);
 }
 
-static int g_auto_resolution;
+static int g_resolution_mode;
 
 static void read_video(const char *path, int *w, int *h, char last[32]) {
     FILE *f = fopen(path, "r");
@@ -155,27 +155,28 @@ static void read_video(const char *path, int *w, int *h, char last[32]) {
     fclose(f);
 }
 
-static void write_resolution(const char *path, int w, int h, int automatic) {
+static void write_resolution(const char *path, int w, int h, int mode) {
     char v[32];
     snprintf(v, sizeof v, "%d", w); ini_set(path, "Video", "ScreenWidth", v, 0);
     snprintf(v, sizeof v, "%d", h); ini_set(path, "Video", "ScreenHeight", v, 0);
-    snprintf(v, sizeof v, "%dx%d", w, h);
-    ini_set(path, "Video", "RecompAutoSize", automatic ? v : "manual", 0);
-    g_auto_resolution = automatic;
+    format_resolution_preference(v, sizeof v, w, h, mode);
+    ini_set(path, "Video", "RecompAutoSize", v, 0);
+    g_resolution_mode = mode;
 }
 
-static int display_recommendation(int *w, int *h) {
-    int dw, dh, ram = SDL_GetSystemRAM(), cores = SDL_GetCPUCount();
-    if (!hle_screen_desktop(&dw, &dh) || !recommended_resolution(dw, dh,
-        (ram > 0 && ram <= 4096) || (cores > 0 && cores <= 2), w, h)) return 0;
-    fprintf(stderr, "[display] monitor %dx%d, %d CPUs, %d MiB: automatic battlefield %dx%d\n", dw, dh, cores, ram, *w, *h);
-    return 1;
+static int display_preference(int mode, int *w, int *h) {
+    int dw, dh;
+    if (!hle_screen_desktop(&dw, &dh)) return 0;
+    if (mode != RES_AUTOMATIC)
+        return display_render_size(dw, dh, mode == RES_SUPERSAMPLE ? 2 : 1, w, h);
+    int ram = SDL_GetSystemRAM(), cores = SDL_GetCPUCount();
+    return recommended_resolution(dw, dh, (ram > 0 && ram <= 4096) || (cores > 0 && cores <= 2), w, h);
 }
 
-static void set_game_resolution(int w, int h, int automatic) {
+static void set_game_resolution(int w, int h, int mode) {
     char path[PATH_MAX];
     hle_host_path_for_write(RA2_INI_NAME, path, sizeof path, 1);
-    write_resolution(path, w, h, automatic);
+    write_resolution(path, w, h, mode);
     if (res_plausible((int)MEM32(RA2_OPT_W_VA), (int)MEM32(RA2_OPT_H_VA)))
         MEM32(RA2_OPT_W_VA) = (uint32_t)w, MEM32(RA2_OPT_H_VA) = (uint32_t)h;
     fprintf(stderr, "[menu] game resolution %dx%d\n", w, h);
@@ -503,9 +504,12 @@ static void chosen(int id) {
     else if (id == ID_BARS || id == ID_BARS + 1) hle_screen_bars(id - ID_BARS);
     else if (id == ID_FULL) { int full; hle_screen_settings(NULL, &full); hle_screen_fullscreen(!full); return; }   /* saves, as F11 */
     else if (id >= ID_HDVOX && id <= ID_HDVOX + 3) ra2_vox_set_mode(id - ID_HDVOX);
-    else if (id == ID_AUTO) { int w, h; if (display_recommendation(&w, &h)) set_game_resolution(w, h, 1); return; }
+    else if (id >= ID_AUTO && id <= ID_AUTO + 2) {
+        int w, h, mode = id - ID_AUTO + RES_AUTOMATIC;
+        if (display_preference(mode, &w, &h)) set_game_resolution(w, h, mode);
+        return;
+    }
     else if (id >= ID_RES && id < ID_RES + NRES) { set_game_resolution(k_res[id - ID_RES][0], k_res[id - ID_RES][1], 0); return; }
-    else if (id == ID_DISPLAY) { set_game_resolution(g_display_w, g_display_h, 0); return; }
     else if (id >= ID_MOD && id <= ID_MOD + g_nmods) { switch_mod(id == ID_MOD ? "" : g_mod_names[id - ID_MOD - 1]); return; }
     if (g_save) g_save();
 }
@@ -530,10 +534,10 @@ int ra2_display_live(void) {
 #endif
 }
 int ra2_display_resolution(void) {
-    return display_resolution_index(MEM32(RA2_OPT_W_VA), MEM32(RA2_OPT_H_VA), g_auto_resolution);
+    return display_resolution_index(MEM32(RA2_OPT_W_VA), MEM32(RA2_OPT_H_VA), g_resolution_mode);
 }
 void ra2_set_display_resolution(int index) {
-    chosen(index == 1 ? ID_AUTO : ID_RES + index - 2);
+    chosen(index < RES_PRESET_START ? ID_AUTO + index - RES_AUTOMATIC : ID_RES + index - RES_PRESET_START);
 }
 
 void menu_display_options(void) {
@@ -548,22 +552,21 @@ void menu_display_options(void) {
     g_hd[2] = (hle_menu_item_t){ "On, 3x (sharper, slower)", NULL, ID_HDVOX + 2, mode == 2, NULL, 0 };
     g_hd[3] = (hle_menu_item_t){ "On, 1x smooth (antialiased)", NULL, ID_HDVOX + 3, mode == 3, NULL, 0 };
     int w = (int)MEM32(RA2_OPT_W_VA), h = (int)MEM32(RA2_OPT_H_VA), nr = 0, dw = 0, dh = 0;
-    g_res[nr++] = (hle_menu_item_t){ "Automatic (recommended)", NULL, ID_AUTO, g_auto_resolution, NULL, 0 };
-    /* this display's own size first, when it isn't one of the list's (a
-     * MacBook's 1512 x 982); no larger than 4K, the largest tested */
-    if (hle_screen_desktop(&dw, &dh) && dw >= 800 && dh >= 600 && dw <= 3840 && dh <= 2160) {
-        int listed = 0;
-        for (int i = 0; i < NRES; i++) listed |= dw == k_res[i][0] && dh == k_res[i][1];
-        if (!listed) {
-            g_display_w = dw, g_display_h = dh;
-            snprintf(g_res_label[NRES], sizeof g_res_label[NRES], "%d x %d (this display)", dw, dh);
-            g_res[nr++] = (hle_menu_item_t){ g_res_label[NRES], NULL, ID_DISPLAY, !g_auto_resolution && w == dw && h == dh, NULL, 0 };
+    g_res[nr++] = (hle_menu_item_t){ "Automatic (recommended)", NULL, ID_AUTO, g_resolution_mode == RES_AUTOMATIC, NULL, 0 };
+    if (hle_screen_desktop(&dw, &dh)) {
+        for (int mode = RES_NATIVE; mode <= RES_SUPERSAMPLE; mode++) {
+            int rw, rh, label = NRES + mode - RES_NATIVE;
+            if (!display_render_size(dw, dh, mode == RES_SUPERSAMPLE ? 2 : 1, &rw, &rh)) continue;
+            snprintf(g_res_label[label], sizeof g_res_label[label], "%s (%d x %d)",
+                     mode == RES_NATIVE ? "Display" : "Supersample", rw, rh);
+            g_res[nr++] = (hle_menu_item_t){g_res_label[label], NULL, ID_AUTO + mode - RES_AUTOMATIC,
+                                           g_resolution_mode == mode, NULL, 0};
         }
     }
     for (int i = 0; i < NRES; i++) {
         snprintf(g_res_label[i], sizeof g_res_label[i], "%d x %d%s", k_res[i][0], k_res[i][1],
                  dw == k_res[i][0] && dh == k_res[i][1] ? " (this display)" : "");
-        g_res[nr++] = (hle_menu_item_t){ g_res_label[i], NULL, ID_RES + i, !g_auto_resolution && w == k_res[i][0] && h == k_res[i][1], NULL, 0 };
+        g_res[nr++] = (hle_menu_item_t){ g_res_label[i], NULL, ID_RES + i, !g_resolution_mode && w == k_res[i][0] && h == k_res[i][1], NULL, 0 };
     }
     g_nmods = mods_list(g_mod_names, MAX_MENU_MODS);
     g_mods[nm++] = (hle_menu_item_t){ "None (the game as it shipped)", NULL, ID_MOD, !mods_active()[0], NULL, 0 };
@@ -630,10 +633,10 @@ void menu_start(void (*save)(void)) {
     int w, h, rw, rh;
     char last[32], size[32];
     read_video(path, &w, &h, last);
-    g_auto_resolution = use_auto_resolution(last, w, h);
-    if (g_auto_resolution && display_recommendation(&rw, &rh)) {
-        snprintf(size, sizeof size, "%dx%d", rw, rh);
-        if (w != rw || h != rh || strcmp(last, size)) write_resolution(path, rw, rh, 1);
+    g_resolution_mode = resolution_preference(last, w, h);
+    if (g_resolution_mode && display_preference(g_resolution_mode, &rw, &rh)) {
+        format_resolution_preference(size, sizeof size, rw, rh, g_resolution_mode);
+        if (w != rw || h != rh || strcmp(last, size)) write_resolution(path, rw, rh, g_resolution_mode);
     }
     ini_set(path, "Video", "AllowHiResModes", "yes", 1);
     fprintf(stderr, "[menu] F10 for the settings; %s has AllowHiResModes\n", path);

@@ -56,7 +56,7 @@ static const char k_hlsl[] =
 "Texture2D t0 : register(t0);\n"
 "SamplerState s_lin : register(s0);\n"
 "SamplerState s_pt : register(s1);\n"
-"cbuffer C : register(b0) { float2 src; float2 dst; int mode; int p0; int p1; int p2; float2 world; float2 cropPos; float2 cropSize; float2 p3; };\n"
+"cbuffer C : register(b0) { float2 src; float2 dst; int mode; int p0; int p1; int p2; float2 world; float2 cropPos; float2 cropSize; float2 picture; };\n"
 "struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
 "V vs(uint id : SV_VertexID) {\n"
 "  V o; float2 p = float2((id << 1) & 2, id & 2);\n"
@@ -91,11 +91,23 @@ static const char k_hlsl[] =
 "float4 ps(V i) : SV_Target {\n"
 "  float3 c;\n"
 "  if (mode == 5) return float4(blur(i.uv), 1);\n"
-"  float2 uv = i.uv; float2 displayScale = dst / src;\n"
+"  float2 uv = i.uv; float2 zoomScale = float2(1,1);\n"
+"  float2 lo = 0.5 / src, hi = 1.0 - lo;\n"
 "  if (uv.x < world.x && uv.y < world.y) {\n"
-"    float2 texelHalf = 0.5 / src;\n"
-"    uv = clamp(cropPos + uv * cropSize / world, cropPos + texelHalf, cropPos + cropSize - texelHalf);\n"
-"    displayScale *= world / cropSize;\n"
+"    hi = cropPos + cropSize - lo; lo = cropPos + lo;\n"
+"    uv = clamp(cropPos + uv * cropSize / world, lo, hi);\n"
+"    zoomScale = world / cropSize;\n"
+"  }\n"
+"  float2 displayScale = dst * zoomScale / src;\n"
+"  float2 pictureScale = dst * zoomScale / picture;\n"
+"  if (pictureScale.x < 1.0 || pictureScale.y < 1.0) {\n"
+"    if (mode == 6) return t0.Sample(s_lin, uv);\n"
+"    float2 step = max(0.5 / displayScale - 0.5, 0) / src;\n"
+"    float3 sum = t0.Sample(s_lin, clamp(uv + float2(-step.x, -step.y), lo, hi)).rgb\n"
+"               + t0.Sample(s_lin, clamp(uv + float2( step.x, -step.y), lo, hi)).rgb\n"
+"               + t0.Sample(s_lin, clamp(uv + float2(-step.x,  step.y), lo, hi)).rgb\n"
+"               + t0.Sample(s_lin, clamp(uv + float2( step.x,  step.y), lo, hi)).rgb;\n"
+"    return float4(sum * 0.25, 1);\n"
 "  }\n"
 "  if (mode == 6) return t0.Sample(s_pt, uv);\n"    /* HD overlay: point, keep alpha */
 "  if (mode == 0) c = sharp(uv, displayScale);\n"
@@ -108,7 +120,7 @@ static const char k_hlsl[] =
 typedef struct {
     float src[2], dst[2];
     int mode, padding[3];
-    float world[2], crop_pos[2], crop_size[2], padding2[2];
+    float world[2], crop_pos[2], crop_size[2], picture[2];
 } present_constants;
 
 static struct {
@@ -306,9 +318,8 @@ static int d3d_init(HWND hw) {
 static RECT fit(int cw, int ch, int gw, int gh, int integer) {
     RECT r;
     int w, h;
-    if (integer) {
-        int k = cw / gw < ch / gh ? cw / gw : ch / gh;
-        if (k < 1) k = 1;
+    int k = cw / gw < ch / gh ? cw / gw : ch / gh;
+    if (integer && k > 0) {
         w = gw * k, h = gh * k;
     } else if ((long long)cw * gh > (long long)ch * gw) {
         h = ch, w = (int)((long long)ch * gw / gh);
@@ -362,6 +373,8 @@ static void draw(const uint32_t* frame, int gw, int gh,
     present_constants c = {
         { (float)gw, (float)gh }, { (float)(r.right - r.left), (float)(r.bottom - r.top) },
         g_mode == 4 ? 3 : g_mode };
+    c.picture[0] = (float)gw;
+    c.picture[1] = (float)gh;
 #ifdef RA2_TARGET_GAME
     zoom_constants(&c, gw, gh);
 #endif
@@ -1063,14 +1076,14 @@ static void request_game_resolution(int w, int h) {
 
 static int g_res_changed;                 /* set_game_resolution ran in this menu */
 
-static int g_auto_resolution;
-static void store_resolution(const char *path, int w, int h, int automatic) {
+static int g_resolution_mode;
+static void store_resolution(const char *path, int w, int h, int mode) {
     char v[32];
     snprintf(v, sizeof v, "%d", w); WritePrivateProfileStringA("Video", "ScreenWidth", v, path);
     snprintf(v, sizeof v, "%d", h); WritePrivateProfileStringA("Video", "ScreenHeight", v, path);
-    snprintf(v, sizeof v, "%dx%d", w, h);
-    WritePrivateProfileStringA("Video", "RecompAutoSize", automatic ? v : "manual", path);
-    g_auto_resolution = automatic;
+    format_resolution_preference(v, sizeof v, w, h, mode);
+    WritePrivateProfileStringA("Video", "RecompAutoSize", v, path);
+    g_resolution_mode = mode;
 }
 
 static void set_game_resolution(int w, int h) {
@@ -1117,16 +1130,7 @@ static void enable_high_res_modes(const char *path) {
 }
 
 /* Read the physical mode of the monitor used by the presenter's window. */
-static void auto_resolution(HWND window) {
-    char path[MAX_PATH], last[32];
-    DWORD length = GetFullPathNameA(RA2_INI_NAME, MAX_PATH, path, NULL);
-    if (!length || length >= MAX_PATH) return;
-    if (!window) enable_high_res_modes(path);
-    int w = GetPrivateProfileIntA("Video", "ScreenWidth", 0, path);
-    int h = GetPrivateProfileIntA("Video", "ScreenHeight", 0, path);
-    GetPrivateProfileStringA("Video", "RecompAutoSize", "", last, sizeof last, path);
-    g_auto_resolution = window || use_auto_resolution(last, w, h);
-    if (!g_auto_resolution) return;
+static int monitor_resolution(HWND window, int *w, int *h) {
     HMONITOR mon = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
     if (!window) {
         char pos[64]; int x, y, ww, wh;
@@ -1138,19 +1142,39 @@ static void auto_resolution(HWND window) {
     }
     MONITORINFOEXA info = {0}; info.cbSize = sizeof info;
     DEVMODEA dm = {0}; dm.dmSize = sizeof dm;
-    if (!GetMonitorInfoA(mon, (MONITORINFO *)&info) || !EnumDisplaySettingsA(info.szDevice, ENUM_CURRENT_SETTINGS, &dm)) return;
-    int rw, rh;
-    if (!recommended_resolution(dm.dmPelsWidth, dm.dmPelsHeight, modest_system(), &rw, &rh)) return;
+    if (!GetMonitorInfoA(mon, (MONITORINFO *)&info) || !EnumDisplaySettingsA(info.szDevice, ENUM_CURRENT_SETTINGS, &dm)) return 0;
+    *w = dm.dmPelsWidth;
+    *h = dm.dmPelsHeight;
+    return 1;
+}
+
+static void detect_resolution(HWND window, int mode) {
+    char path[MAX_PATH], last[32];
+    DWORD length = GetFullPathNameA(RA2_INI_NAME, MAX_PATH, path, NULL);
+    if (!length || length >= MAX_PATH) return;
+    if (!window) enable_high_res_modes(path);
+    int w = GetPrivateProfileIntA("Video", "ScreenWidth", 0, path);
+    int h = GetPrivateProfileIntA("Video", "ScreenHeight", 0, path);
+    GetPrivateProfileStringA("Video", "RecompAutoSize", "", last, sizeof last, path);
+    if (!window) mode = resolution_preference(last, w, h);
+    if (!mode) return;
+    int dw, dh, rw, rh;
+    if (!monitor_resolution(window, &dw, &dh)) return;
+    if (mode == RES_AUTOMATIC) {
+        if (!recommended_resolution(dw, dh, modest_system(), &rw, &rh)) return;
+    } else if (!display_render_size(dw, dh, mode == RES_SUPERSAMPLE ? 2 : 1, &rw, &rh)) return;
     rw = ui_game_w(rw, rh);
-    char size[32]; snprintf(size, sizeof size, "%dx%d", rw, rh);
-    if (w != rw || h != rh || strcmp(last, size)) store_resolution(path, rw, rh, 1);
+    char size[32];
+    format_resolution_preference(size, sizeof size, rw, rh, mode);
+    if (w != rw || h != rh || strcmp(last, size)) store_resolution(path, rw, rh, mode);
+    g_resolution_mode = mode;
     if (window && opt_ok()) { request_game_resolution(rw, rh); g_res_changed = w != rw || h != rh; }
-    fprintf(stderr, "[display] monitor %lux%lu: automatic battlefield %dx%d\n", dm.dmPelsWidth, dm.dmPelsHeight, rw, rh);
+    fprintf(stderr, "[display] monitor %dx%d: battlefield %dx%d, profile %d\n", dw, dh, rw, rh, mode);
 }
 
 void present_set_game_resolution(int w, int h) { set_game_resolution(w, h); }
 
-enum { ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 498, ID_HDVOX = 500,
+enum { ID_SCALE = 100, ID_BARS = 200, ID_FULL = 300, ID_RES = 400, ID_AUTO = 496, ID_HDVOX = 500,
        ID_MOD = 600, ID_CONTROLS = 700, ID_CURSOR_LOCK = 710, ID_UI = 800,
        ID_BARS_MODE = 900, ID_BUILDINFO = 910 };
 #define MAX_MENU_MODS 64
@@ -1174,7 +1198,7 @@ int ra2_display_resolution(void) {
     uint32_t pending = InterlockedCompareExchange(&pending_battle_resolution, 0, 0);
     if (pending) { w = pending >> 16; h = pending & 0xFFFF; }
 #endif
-    return display_resolution_index(w, h, g_auto_resolution);
+    return display_resolution_index(w, h, g_resolution_mode);
 }
 void ra2_set_display_voxels(int index) {
     if (g_present_hwnd) SendMessageA(g_present_hwnd,WM_APP+0x40,SET_DISPLAY_VOXELS,index);
@@ -1206,10 +1230,19 @@ static void settings_menu(HWND hw) {             /* at the mouse */
         AppendMenuA(sc, MF_STRING | (i == g_mode ? MF_CHECKED : 0), ID_SCALE + i, scale_label[i]);
     AppendMenuA(bars, MF_STRING | (g_bars ? MF_CHECKED : 0), ID_BARS + 1, "Blurred");
     AppendMenuA(bars, MF_STRING | (!g_bars ? MF_CHECKED : 0), ID_BARS + 0, "Black");
-    AppendMenuA(res, MF_STRING | (g_auto_resolution ? MF_CHECKED : 0), ID_AUTO, "Automatic (recommended)");
+    AppendMenuA(res, MF_STRING | (g_resolution_mode == RES_AUTOMATIC ? MF_CHECKED : 0), ID_AUTO, "Automatic (recommended)");
+    int dw, dh;
+    if (monitor_resolution(hw, &dw, &dh)) {
+        int rw, rh;
+        for (int mode = RES_NATIVE; mode <= RES_SUPERSAMPLE; mode++) {
+            if (!display_render_size(dw, dh, mode == RES_SUPERSAMPLE ? 2 : 1, &rw, &rh)) continue;
+            snprintf(lbl, sizeof lbl, "%s (%d x %d)", mode == RES_NATIVE ? "Display" : "Supersample", rw, rh);
+            AppendMenuA(res, MF_STRING | (g_resolution_mode == mode ? MF_CHECKED : 0), ID_AUTO + mode - RES_AUTOMATIC, lbl);
+        }
+    }
     for (int i = 0; i < NRES; i++) {
         _snprintf(lbl, sizeof lbl - 1, "%d x %d", k_res[i][0], k_res[i][1]), lbl[sizeof lbl - 1] = 0;
-        AppendMenuA(res, MF_STRING | (!g_auto_resolution && opt_ok() && *OPT_W == ui_game_w(k_res[i][0], k_res[i][1]) &&
+        AppendMenuA(res, MF_STRING | (!g_resolution_mode && opt_ok() && *OPT_W == ui_game_w(k_res[i][0], k_res[i][1]) &&
                                       *OPT_H == k_res[i][1] ? MF_CHECKED : 0),
                     ID_RES + i, lbl);
     }
@@ -1286,7 +1319,7 @@ static void settings_menu(HWND hw) {             /* at the mouse */
         InterlockedExchange(&g_ui_scale, cmd - ID_UI);
         if (shown) set_game_resolution(ui_game_w(shown, *OPT_H), *OPT_H);
     }
-    else if (cmd == ID_AUTO) auto_resolution(hw);
+    else if (cmd >= ID_AUTO && cmd <= ID_AUTO + 2) detect_resolution(hw, cmd - ID_AUTO + RES_AUTOMATIC);
     else if (cmd >= ID_RES && cmd < ID_RES + NRES)       /* the size on screen, with the UI scale's sidebar */
         set_game_resolution(ui_game_w(k_res[cmd - ID_RES][0], k_res[cmd - ID_RES][1]), k_res[cmd - ID_RES][1]);
     else if (cmd >= ID_MOD && cmd <= ID_MOD + nmods) {
@@ -1393,9 +1426,11 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
         case SET_DISPLAY_ZOOM: set_zoom(100 + (int)l * 25); break;
         case SET_DISPLAY_VOXELS: ra2_vox_set_mode((int)l); break;
         case SET_DISPLAY_RESOLUTION:
-            if (l == 1) auto_resolution(hw);
-            else if (l >= 2 && l < NRES + 2)
-                set_game_resolution(k_res[l - 2][0], k_res[l - 2][1]);
+            if (l > RES_CURRENT && l < RES_PRESET_START) detect_resolution(hw, (int)l);
+            else if (l >= RES_PRESET_START && l < NRES + RES_PRESET_START) {
+                int i = (int)l - RES_PRESET_START;
+                set_game_resolution(ui_game_w(k_res[i][0], k_res[i][1]), k_res[i][1]);
+            }
             break;
         }
         settings_save(hw);
@@ -1801,7 +1836,7 @@ void present_start(int mode, int fullscreen) {
         int us = GetPrivateProfileIntA("present", "uiscale", 1, g_ini);
         InterlockedExchange(&g_ui_scale, us == 2 || us == 3 ? us : 1);
     }
-    auto_resolution(NULL);
+    detect_resolution(NULL, RES_CURRENT);
     if (mode >= 0) g_mode = mode;
     input_live(1);
     CloseHandle(CreateThread(NULL, 0, present_thread, (LPVOID)(intptr_t)fullscreen, 0, NULL));

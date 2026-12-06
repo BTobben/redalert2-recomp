@@ -245,7 +245,8 @@ func (v *winWizard) localize() {
 		}
 	}
 	keep := v.tr("Keep current", "Huidige behouden")
-	v.fill(resolutionControl, append([]string{keep, v.tr("Automatic", "Automatisch")}, resolutions[2:]...))
+	v.fill(resolutionControl, append([]string{keep, v.tr("Automatic", "Automatisch"),
+		v.tr("Detected display", "Gedetecteerd scherm"), v.tr("Supersampling", "Supersampling")}, resolutions[4:]...))
 	v.fill(filterControl, []string{keep, "Sharp", "Smooth", "Nearest", "Integer", "CRT"})
 	v.fill(windowControl, []string{keep, v.tr("Windowed", "Venster"), v.tr("Fullscreen", "Volledig scherm")})
 	v.fill(hdMethod, []string{v.tr("Automatic (recommended)", "Automatisch (aanbevolen)"), "Scale2x · CPU",

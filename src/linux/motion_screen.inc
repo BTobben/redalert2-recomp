@@ -248,6 +248,7 @@ static void copy_battle_hud(SDL_Texture *scene, SDL_Rect picture, SDL_Rect world
 }
 
 static void zoom_draw_scene(SDL_Texture *texture, SDL_Rect picture, int w, int h) {
+    if (picture.w < w || picture.h < h) SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
     if (!zoom_transformed(zoom_shown)) {
         SDL_RenderCopy(g_ren, texture, NULL, &picture);
         return;
@@ -793,7 +794,8 @@ static int motion_present(uint64_t stamp, int *estimated, int *new_frame) {
     picture.y = (out_h - picture.h) / 2;
     hle_screen_gl_picture(w, h, picture.x, picture.y, picture.w, picture.h);
     zoom_update(motion.battlefield, w, h);
-    SDL_ScaleMode filter = g_mode == 1 ? SDL_ScaleModeLinear : SDL_ScaleModeNearest;
+    SDL_ScaleMode filter = g_mode == 1 || picture.w < w || picture.h < h
+        ? SDL_ScaleModeLinear : SDL_ScaleModeNearest;
     if (motion.pending) {
         if (!motion_publish(picture, filter)) return 0;
         motion.pending = 0;

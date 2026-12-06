@@ -46,6 +46,14 @@ When you select a resolution, filter or window mode in the update wizard, Setup
 saves those choices after a successful build. **Save display settings** applies
 the same choices to a playable installation without a rebuild.
 
+**Automatic** detects the game monitor and chooses a resolution based on the
+display and system. **Detected display** follows the monitor's resolution.
+**Supersampling** renders at up to twice its resolution within the desktop
+renderers' 4096 × 2160 limit and downsamples the picture to fit the window or
+display. Aspect ratio is preserved. You can also pick any listed game mode,
+including modes larger than the monitor.
+
+
 ## Windows installation folder and shortcuts
 
 For a playable installation, Setup offers to create or repair desktop and Start menu shortcuts. If the installation is on the desktop or in Downloads, Setup offers to copy it to your personal programs folder and switches to that copy when it is ready. You can also use **Folder and shortcuts** later without rebuilding.

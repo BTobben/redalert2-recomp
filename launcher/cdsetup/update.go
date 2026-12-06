@@ -242,7 +242,7 @@ func activeScale(root string) string {
 
 // Keep the game and both setup frontends in sync with src/runtime/resolutions.h.
 var resolutions = []string{
-	"", "auto", "800x600", "1024x768", "1200x800", "1280x720", "1280x800", "1366x768",
+	"", "auto", "native", "supersample", "800x600", "1024x768", "1200x800", "1280x720", "1280x800", "1366x768",
 	"1440x900", "1440x960", "1600x900", "1620x1080", "1680x1050", "1720x720", "1920x1080", "1920x1200",
 	"1920x1280", "2256x1504", "2560x1080", "2560x1440", "2560x1600", "2736x1824", "3440x1440", "3840x1600", "3840x2160",
 }
@@ -305,8 +305,8 @@ func displayChanges(root string, q updateRequest) ([]change, error) {
 		c.after = setINI(c.before, "Video", "AllowHiResModes", "yes")
 		switch q.Resolution {
 		case "":
-		case "auto":
-			c.after = setINI(c.after, "Video", "RecompAutoSize", "auto")
+		case "auto", "native", "supersample":
+			c.after = setINI(c.after, "Video", "RecompAutoSize", q.Resolution)
 		default:
 			w, h, _ := strings.Cut(q.Resolution, "x")
 			c.after = setINI(c.after, "Video", "ScreenWidth", w)

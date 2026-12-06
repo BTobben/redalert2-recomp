@@ -30,6 +30,8 @@ ra2_hle_replace(DISPLAY_SOURCE "static void present(int flip) {"
   "static void zoom_update(int active, int w, int h);\nstatic void zoom_draw_scene(SDL_Texture *texture, SDL_Rect picture, int w, int h);\nextern int ra2_battle_view_visible(void);\nstatic void present(int flip) {")
 ra2_hle_replace(DISPLAY_SOURCE "    int sharp = g_mode == 0 || g_mode == 2;"
   "    zoom_update(bpp == 16 && ra2_battle_view_visible(), w, h);\n    int sharp = g_mode == 0 || g_mode == 2;")
+ra2_hle_replace(DISPLAY_SOURCE "        if (k < 1) k = 1;\n        g_dst.w = w * k, g_dst.h = h * k;"
+  "        if (k >= 1) g_dst.w = w * k, g_dst.h = h * k;")
 foreach(TEXTURE g_pre g_tex g_ov_tex)
   ra2_hle_replace(DISPLAY_SOURCE "SDL_RenderCopy(g_ren, ${TEXTURE}, NULL, &g_dst);"
     "zoom_draw_scene(${TEXTURE}, g_dst, w, h);")

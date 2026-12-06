@@ -109,6 +109,8 @@ static void display_layout(display_window h, unsigned id) {
     if (resolution) {
         display_add_choice(resolution,"Resolution: Current");
         display_add_choice(resolution,"Resolution: Auto");
+        display_add_choice(resolution,"Resolution: This display");
+        display_add_choice(resolution,"Resolution: Supersample");
         for (int i = 0; i < NRES; ++i) {
             char label[40];
             snprintf(label,sizeof label,"Resolution: %d x %d",k_res[i][0],k_res[i][1]);
@@ -136,7 +138,7 @@ static int display_command(display_window h, unsigned command, display_window so
         }
         if (id == DISPLAY_VOXELS && index >= 0 && index < VOXEL_CHOICES) ra2_set_display_voxels(index);
         if (id == DISPLAY_RESOLUTION) {
-            if (index > 0 && index < NRES + 2) ra2_set_display_resolution(index);
+            if (index > 0 && index < NRES + RES_PRESET_START) ra2_set_display_resolution(index);
             display_combo_message(source,COMBO_SET_SELECTION,ra2_display_resolution());
         }
     }
