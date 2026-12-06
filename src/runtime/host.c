@@ -26,6 +26,7 @@
 #include "recomp_trace.h"
 #include "input.h"
 #include "battleinfo.h"
+#include "battle_zoom.h"
 #include "oracle.h"
 #include "present.h"
 #include "hdvox.h"
@@ -1525,19 +1526,11 @@ static DWORD WINAPI unmute_thread(LPVOID unused) {
 #ifdef RA2_TARGET_GAME
 /* Use the same command names as Linux so RA2 owns the Interface list, key
  * conflicts, and persistence in Keyboard.ini on both desktop hosts. */
-enum {
-    ZOOM_COMMAND_VECTOR = 0x00832358, ZOOM_COMMAND_ADD = 0x0051E360,
-    ZOOM_KEY_MAP = 0x00832380, ZOOM_KEY_ADD = 0x0051E3B0,
-    ZOOM_INTERFACE_VTABLE = 0x007A3D0C
-};
-static const char *const zoom_command_names[] = {"RecompZoomIn", "RecompZoomOut"};
-static const wchar_t *const zoom_command_titles[] = {L"Zoom In", L"Zoom Out"};
-static const wchar_t *const zoom_command_descriptions[] = {
-    L"Zoom in on the battlefield at the mouse pointer.",
-    L"Zoom out of the battlefield at the mouse pointer.",
-};
-static const unsigned zoom_default_keys[] = {VK_OEM_PLUS, VK_OEM_MINUS};
-static uint32_t zoom_commands[2], zoom_vtable[9], zoom_methods[5];
+static const char *const zoom_command_names[] = {ZOOM_IN_NAME, ZOOM_OUT_NAME};
+static const wchar_t *const zoom_command_titles[] = {L"" ZOOM_IN_TITLE, L"" ZOOM_OUT_TITLE};
+static const wchar_t *const zoom_command_descriptions[] = {L"" ZOOM_IN_DESCRIPTION, L"" ZOOM_OUT_DESCRIPTION};
+static const unsigned zoom_default_keys[] = {ZOOM_DEFAULT_IN, ZOOM_DEFAULT_OUT};
+static uint32_t zoom_commands[2], zoom_vtable[ZOOM_COMMAND_SLOTS], zoom_methods[5];
 
 static void zoom_guest_call(uint32_t address, uint32_t instance, int nargs, const uint32_t *args) {
     uint32_t eax = g_eax, ecx = g_ecx, edx = g_edx, esp = g_esp, caller = g_cur_func;
@@ -1587,8 +1580,8 @@ static void zoom_init_commands(void) {
     if (g_original || g_classic || zoom_commands[0] || !MEM32(ZOOM_COMMAND_VECTOR + 0x10)) return;
     memcpy(zoom_vtable, (const void *)(uintptr_t)ZOOM_INTERFACE_VTABLE, sizeof zoom_vtable);
     static const struct { int slot; recomp_func_t call; } methods[] = {
-        {0, zoom_command_destroy}, {1, zoom_command_name}, {2, zoom_command_title},
-        {4, zoom_command_description}, {8, zoom_command_execute},
+        {0, zoom_command_destroy}, {ZOOM_COMMAND_NAME, zoom_command_name}, {ZOOM_COMMAND_TITLE, zoom_command_title},
+        {ZOOM_COMMAND_DESCRIPTION, zoom_command_description}, {ZOOM_COMMAND_EXECUTE, zoom_command_execute},
     };
     for (int i = 0; i < sizeof methods / sizeof methods[0]; ++i) {
         uint32_t address = (uint32_t)(uintptr_t)&zoom_methods[i];

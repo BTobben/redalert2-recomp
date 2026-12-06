@@ -17,6 +17,26 @@ py -3 tools/playtest.py skirmish-loop
 py -3 tools/playtest.py skirmish-loop --original
 ```
 
+## Desktop release verification
+
+Test Red Alert 2 with local game files on each platform being released. The
+packaging checks cover every changed game build file since upstream v0.1.4 and
+compare the resolution choices in the game and both setup frontends. The
+installer tests run on Windows and Linux.
+
+| Area | Verify on each release platform |
+|---|---|
+| Install and update | Install from local media and update a copy of upstream Recomp. Launch the rebuilt game from setup. Check that the existing save and settings survived and that the artwork pack is generated locally. |
+| Map and HUD | Scroll over the map at 100%, 150% and 200% without Ctrl. Check the sidebar and command bar stay fixed, radar follows the visible crop, edge scroll works, and clicks still hit units. Scroll in a menu too. |
+| Keyboard | Open **Keyboard → Interface**. Assign and use both zoom commands. Restart, confirm the bindings persisted, then check **Reset All**. |
+| Display and artwork | Exercise a 16:10 mode and a 3:2 mode. Compare the same menu and battlefield at equal output size with the local HD pack enabled and disabled. Include an integrated GPU in the performance check. |
+| Platform integration | Verify Windows dark-theme text and launch from the desktop and Start menu with the correct icon. For Linux and later macOS, launch from the platform's installed entry point. |
+
+The native macOS host still needs the detached map zoom, zoom key registration,
+and a verified setup/update flow before it can meet this checklist. Linux's
+experimental terrain and bitmap text filters need separate checks wherever
+they are enabled.
+
 ## Cases
 
 | Family | What it does | Passes when |

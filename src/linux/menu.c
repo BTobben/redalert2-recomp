@@ -20,6 +20,7 @@
 #include "recomp_types.h"
 #include "recomp_target.h"
 #include "resolutions.h"
+#include "battle_zoom.h"
 #include "hdvox.h"
 #include "mods.h"
 #if defined(RA2_TARGET_GAME) && defined(__linux__) && !defined(__EMSCRIPTEN__)
@@ -185,22 +186,11 @@ static int zoom_wheel, zoom_steps;
 /* RA2 1.006 command vector, and the keyboard's (virtual key, command)
  * map. The original Customize Keyboard dialog enumerates these objects and
  * saves their bindings with the rest of Keyboard.ini. */
-enum {
-    COMMAND_VECTOR = 0x00832358, COMMAND_ADD = 0x0051E360,
-    KEY_MAP = 0x00832380, KEY_ADD = 0x0051E3B0,
-    INTERFACE_COMMAND_VTABLE = 0x007A3D0C,
-    COMMAND_SLOTS = 9, COMMAND_NAME = 1, COMMAND_TITLE = 2,
-    COMMAND_DESCRIPTION = 4, COMMAND_EXECUTE = 8,
-    KEY_SHIFT = 0x100, KEY_CTRL = 0x200, KEY_ALT = 0x400,
-    KEYBOARD_HOTKEY = 1229,
-};
-static const char *const zoom_command_names[] = {"RecompZoomIn", "RecompZoomOut"};
-static const char *const zoom_command_titles[] = {"Zoom In", "Zoom Out"};
-static const char *const zoom_command_desc[] = {
-    "Zoom in on the battlefield at the mouse pointer.",
-    "Zoom out of the battlefield at the mouse pointer.",
-};
-static const unsigned zoom_default_keys[] = {0xBB, 0xBD};
+enum { KEY_SHIFT = 0x100, KEY_CTRL = 0x200, KEY_ALT = 0x400, KEYBOARD_HOTKEY = 1229 };
+static const char *const zoom_command_names[] = {ZOOM_IN_NAME, ZOOM_OUT_NAME};
+static const char *const zoom_command_titles[] = {ZOOM_IN_TITLE, ZOOM_OUT_TITLE};
+static const char *const zoom_command_desc[] = {ZOOM_IN_DESCRIPTION, ZOOM_OUT_DESCRIPTION};
+static const unsigned zoom_default_keys[] = {ZOOM_DEFAULT_IN, ZOOM_DEFAULT_OUT};
 static unsigned zoom_legacy_keys[2];
 static int zoom_legacy_scans[2];
 static uint32_t zoom_command[2], zoom_names[2], zoom_titles[2], zoom_desc[2];
@@ -242,12 +232,12 @@ static const win32hle_shim zoom_command_shims[] = {
 };
 
 static int game_keys_count(void) {
-    int count = (int)MEM32(KEY_MAP + 4);
+    int count = (int)MEM32(ZOOM_KEY_MAP + 4);
     return count > 0 && count <= 4096 ? count : 0;
 }
 
 static uint32_t keyboard_command_for_key(unsigned key) {
-    uint32_t map = MEM32(KEY_MAP);
+    uint32_t map = MEM32(ZOOM_KEY_MAP);
     int count = game_keys_count();
     for (int i = 0; i < count; ++i)
         if (MEM32(map + i * 8) == key) return MEM32(map + i * 8 + 4);
@@ -257,7 +247,7 @@ static uint32_t keyboard_command_for_key(unsigned key) {
 static unsigned key_for_zoom_command(int index) {
     uint32_t command = zoom_command[index];
     if (!command) return zoom_legacy_keys[index] ? zoom_legacy_keys[index] : zoom_default_keys[index];
-    uint32_t map = MEM32(KEY_MAP);
+    uint32_t map = MEM32(ZOOM_KEY_MAP);
     int count = game_keys_count();
     for (int i = 0; i < count; ++i)
         if (MEM32(map + i * 8 + 4) == command) return MEM32(map + i * 8);
@@ -269,7 +259,7 @@ static void bind_zoom_if_free(int index, unsigned key) {
     uint32_t mark = hle_scratch_mark();
     uint32_t args[] = {hle_scratch_copy(&key, sizeof key),
                        hle_scratch_copy(&zoom_command[index], sizeof zoom_command[index])};
-    keyboard_this_call(KEY_ADD, KEY_MAP, 2, args);
+    keyboard_this_call(ZOOM_KEY_ADD, ZOOM_KEY_MAP, 2, args);
     hle_scratch_release(mark);
 }
 
@@ -286,16 +276,16 @@ static uint32_t copy_wide_zoom_text(uint32_t addr, const char *text) {
 }
 
 void menu_zoom_commands_init(void) {
-    if (zoom_command[0] || !MEM32(COMMAND_VECTOR + 0x10)) return;
+    if (zoom_command[0] || !MEM32(ZOOM_COMMAND_VECTOR + 0x10)) return;
     uint32_t page = hle_vm_reserve(0, 4096);
     if (!page) return;
     win32hle_register(zoom_command_shims);
-    for (int j = 0; j < COMMAND_SLOTS; ++j) MEM32(page + 4*j) = MEM32(INTERFACE_COMMAND_VTABLE + 4*j);
+    for (int j = 0; j < ZOOM_COMMAND_SLOTS; ++j) MEM32(page + 4*j) = MEM32(ZOOM_INTERFACE_VTABLE + 4*j);
     MEM32(page) = hle_resolve("RA2ZoomDestroy");
-    MEM32(page + COMMAND_NAME*4) = hle_resolve("RA2ZoomName");
-    MEM32(page + COMMAND_TITLE*4) = hle_resolve("RA2ZoomTitle");
-    MEM32(page + COMMAND_DESCRIPTION*4) = hle_resolve("RA2ZoomDescription");
-    MEM32(page + COMMAND_EXECUTE*4) = hle_resolve("RA2ZoomExecute");
+    MEM32(page + ZOOM_COMMAND_NAME*4) = hle_resolve("RA2ZoomName");
+    MEM32(page + ZOOM_COMMAND_TITLE*4) = hle_resolve("RA2ZoomTitle");
+    MEM32(page + ZOOM_COMMAND_DESCRIPTION*4) = hle_resolve("RA2ZoomDescription");
+    MEM32(page + ZOOM_COMMAND_EXECUTE*4) = hle_resolve("RA2ZoomExecute");
     uint32_t space = page + 128;
     for (int i = 0; i < 2; ++i) {
         zoom_command[i] = page + 64 + i * 4;
@@ -310,7 +300,7 @@ void menu_zoom_commands_init(void) {
         space = copy_wide_zoom_text(space, zoom_command_desc[i]);
         uint32_t mark = hle_scratch_mark();
         uint32_t arg = hle_scratch_copy(&zoom_command[i], sizeof zoom_command[i]);
-        keyboard_this_call(COMMAND_ADD, COMMAND_VECTOR, 1, &arg);
+        keyboard_this_call(ZOOM_COMMAND_ADD, ZOOM_COMMAND_VECTOR, 1, &arg);
         hle_scratch_release(mark);
     }
     unsigned saved[2] = {UINT32_MAX, UINT32_MAX};

@@ -12,6 +12,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_DIR = "redalert2-recomp/"
+UPSTREAM_RELEASE = "c973ad7f6e04079f89a46ad38a905bcda7070e32"
+UPDATE_PATHS = (
+    "src/", "cmake/", "CMakeLists.txt", "run_lift.py", "Setup.cmd", "setup.sh",
+    "build.cmd", "build.sh", "build-linux.sh", "build-macos.sh", "play.sh",
+    "tools/setup.ps1", "tools/windows_build.py", "tools/cd_install.py", "tools/cd_patch.py",
+)
 PCRECOMP_REVISION = "c15bbe6280b61a04baa62157c71962578f8f2827"
 INSTALLERS = {"linux": "RedAlert2-Setup-Linux", "windows": "RedAlert2-Setup.exe"}
 LOCAL_DIRS = {"game", "hd-textures", "build", "build-game", "build-linux64-game", "work"}
@@ -28,12 +34,24 @@ def toolkit_archive(toolkit):
     )
 
 
+def update_source_changes():
+    # A release includes the full checkout, but an existing installation gets
+    # only the updater's listed files. Verify coverage before building either ZIP.
+    diff = subprocess.check_output(
+        ["git", "diff", "--no-renames", "--name-only", "-z", UPSTREAM_RELEASE, "HEAD", "--", *UPDATE_PATHS], cwd=ROOT
+    )
+    return {os.fsdecode(name) for name in diff.split(b"\0") if name}
+
+
 def valid_sources(archive):
     release = archive.read("launcher/cdsetup/release.go").decode()
     files = release.split("var updateFiles", 1)[1].split("\n}", 1)[0]
     entries = re.findall(r'\{"([^"]+)", "[0-9a-f]*", "([0-9a-f]{64})"\}', files)
     if not entries:
         raise ValueError("The updater has no source fingerprints.")
+    missing = update_source_changes() - {name for name, _ in entries}
+    if missing:
+        raise ValueError(f"Changed build sources missing from the updater: {', '.join(sorted(missing))}")
     for name, signature in entries:
         data = archive.read(name).replace(b"\r\n", b"\n")
         if hashlib.sha256(data).hexdigest() != signature:
