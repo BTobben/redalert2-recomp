@@ -289,8 +289,12 @@ presenter, not with `--classic`.
 
 Environment: `RA2_EXE` (another build to test: the playtest runner and the
 conformance harness use it in place of `build\ra2.exe`), `RA2_HOST_ARGS` (extra host flags for every playtest case),
-`RA2_FRAME_STATS=1` (time between frames), `RA2_HD_VOXEL_ANIMS=1` (HD voxel
-debris, opt-in).
+`RA2_FRAME_STATS=1` (Windows presenter frame rate and copy/draw cost),
+`RA2_SIM_STATS=1` (Red Alert 2 simulation ticks per second and longest gap,
+including headless runs), `RA2_HD_VOXEL_ANIMS=1` (HD voxel debris, opt-in).
+The offline Fastest setting uses a 60-tick/s ceiling. Timed speed settings and
+network matches use the original engine clock. Slow simulation or graphics
+work can still increase the time between ticks.
 
 Diagnostics: `--debuglog` (the game's own debug log), `--native-trace`
 (every call into Windows), `--callbacks`,

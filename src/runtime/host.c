@@ -37,20 +37,31 @@
 #include "resolutions.h"     /* the virtual display's modes (hl_EnumDisplayModes) */
 
 #ifdef RA2_TARGET_GAME
-/* Match the native Linux host's maximum simulation rate at Fastest. */
-void ra2_limit_battle_ticks(int uncapped) {
-    static DWORD last;
-    if (!uncapped) {
-        last = 0;
-        return;
-    }
-    DWORD elapsed = timeGetTime() - last;
-    if (last && elapsed < 13) {
+#include "sim_clock.h"
+
+void ra2_track_battle_tick(unsigned player_mode, unsigned delay) {
+    static ra2_sim_clock clock;
+    static LARGE_INTEGER frequency;
+    LARGE_INTEGER counter;
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&counter);
+    uint64_t hz = (uint64_t)frequency.QuadPart;
+    uint64_t now = (uint64_t)counter.QuadPart;
+    uint64_t interval = ra2_sim_interval(player_mode, delay, hz);
+    uint64_t wait = ra2_sim_wait(&clock, now, interval);
+    if (wait) {
         int depth = mach_release();
-        Sleep(13 - elapsed);
+        do {
+            Sleep((DWORD)((wait * 1000 + hz - 1) / hz));
+            QueryPerformanceCounter(&counter);
+            now = (uint64_t)counter.QuadPart;
+            wait = ra2_sim_wait(&clock, now, interval);
+        } while (wait);
         mach_reacquire(depth);
+        QueryPerformanceCounter(&counter);
+        now = (uint64_t)counter.QuadPart;
     }
-    last = timeGetTime();
+    ra2_sim_tick(&clock, now, hz, interval, (int)player_mode, (int)delay);
 }
 #endif
 
@@ -131,15 +142,57 @@ static LRESULT CALLBACK cbt_hook(int code, WPARAM w, LPARAM l) {
  * presenter at its screen point, which forwards it like any other. */
 HCURSOR host_menu_cursor(void);
 
+/* Handle the wheel on the game's UI thread. Scrolling an open drop-down
+ * changes its viewport and leaves the selected value alone. */
+static int scroll_menu_list(HWND target, int delta) {
+    static HWND previous;
+    static int remainder;
+    HWND list = NULL;
+    char name[16];
+    for (HWND h = target; h && GetClassNameA(h, name, sizeof name); h = GetParent(h)) {
+        if (!_stricmp(name, "ListBox") || !_stricmp(name, "ComboLBox")) {
+            list = h;
+            break;
+        }
+        if (!_stricmp(name, "ComboBox")) {
+            COMBOBOXINFO info = { sizeof info };
+            if (GetComboBoxInfo(h, &info) && IsWindowVisible(info.hwndList))
+                list = info.hwndList;
+            break;
+        }
+    }
+    if (previous != list) previous = list, remainder = 0;
+    if (!list) return 0;
+
+    remainder += delta;
+    int steps = remainder / WHEEL_DELTA;
+    remainder %= WHEEL_DELTA;
+    if (steps) {
+        int first = (int)SendMessageA(list, LB_GETTOPINDEX, 0, 0);
+        int count = (int)SendMessageA(list, LB_GETCOUNT, 0, 0);
+        if (first >= 0 && count > 0) {
+            int top = first - steps;
+            if (top < 0) top = 0;
+            if (top >= count) top = count - 1;
+            if (top != first) SendMessageA(list, LB_SETTOPINDEX, (WPARAM)top, 0);
+        }
+    }
+    return 1;
+}
+
 static LRESULT CALLBACK presenter_mouse_hook(int code, WPARAM w, LPARAM l) {
     if (code != HC_ACTION) return CallNextHookEx(NULL, code, w, l);
     MSG* m = (MSG*)l;
     int wheel = m->message == WM_MOUSEWHEEL;
+    int menu_wheel = wheel && host_menu_cursor();
     int relay_wheel = 0;
 #ifdef RA2_TARGET_GAME
-    relay_wheel = wheel && !host_menu_cursor();
+    relay_wheel = wheel && !menu_wheel;
 #endif
-    if (relay_wheel || (g_cbt && !wheel && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST)) {
+    if (menu_wheel && w == PM_REMOVE) {
+        input_posted_mouse(m->hwnd, m->message, m->lParam);
+        if (scroll_menu_list(m->hwnd, GET_WHEEL_DELTA_WPARAM(m->wParam))) m->message = WM_NULL;
+    } else if (relay_wheel || (g_cbt && !wheel && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST)) {
         if (w == PM_REMOVE && !input_posted_mouse(m->hwnd, m->message, m->lParam)) {
             POINT point = m->pt;
             if (wheel) {
@@ -198,11 +251,7 @@ static void shim_CreateWindowExA(void) {
                     g_cbt ? "on" : "FAILED");
         }
         // The guest can retain mouse focus or capture during a battle.
-#ifdef RA2_TARGET_GAME
         if (!g_mouse_hook)
-#else
-        if (g_cbt && !g_mouse_hook)
-#endif
             g_mouse_hook = SetWindowsHookExA(WH_GETMESSAGE, presenter_mouse_hook, NULL, GetCurrentThreadId());
     }
     HWND parent = (HWND)(uintptr_t)ARG(8);
@@ -570,13 +619,16 @@ typedef HRESULT (WINAPI *dd_mode_t)(IDirectDraw*, DWORD, DWORD, DWORD);
 typedef HRESULT (WINAPI *dd_getmode_t)(IDirectDraw*, LPDDSURFACEDESC);
 typedef HRESULT (WINAPI *dd_surf_t)(IDirectDraw*, LPDDSURFACEDESC, LPDIRECTDRAWSURFACE*, IUnknown*);
 typedef HRESULT (WINAPI *dds_bltfast_t)(IDirectDrawSurface*, DWORD, DWORD, IDirectDrawSurface*, LPRECT, DWORD);
+typedef HRESULT (WINAPI *dds_lock_t)(IDirectDrawSurface*, LPRECT, LPDDSURFACEDESC, DWORD, HANDLE);
 static dds_bltfast_t g_real_bltfast;
+static dds_lock_t g_real_lock;
 typedef HRESULT (WINAPI *dds_blt_t)(IDirectDrawSurface*, LPRECT, IDirectDrawSurface*, LPRECT, DWORD, LPDDBLTFX);
 static dd_coop_t g_real_coop;
 static dd_mode_t g_real_mode;
 static dd_getmode_t g_real_getmode;
 static dd_surf_t g_real_surf;
 static dds_blt_t g_real_blt;
+static void patch(void** vt, int slot, void* fn, void** real);
 
 static void mode_format(DDPIXELFORMAT* pf) {
     memset(pf, 0, sizeof *pf);
@@ -651,6 +703,18 @@ static HRESULT WINAPI hl_BltFast(IDirectDrawSurface* dst, DWORD x, DWORD y, IDir
     return g_real_bltfast(dst, x, y, src, sr, flags);
 }
 
+static HRESULT WINAPI hl_Lock(IDirectDrawSurface* surface, LPRECT rect, LPDDSURFACEDESC desc,
+                              DWORD flags, HANDLE event) {
+    if (surface != g_primary) return g_real_lock(surface, rect, desc, flags, event);
+    /* A guest Lock must not fail because the presenter is copying the same
+     * surface. The snapshot takes this gate through its whole read. When
+     * the guest locks first, DirectDraw rejects the presenter's try-lock. */
+    EnterCriticalSection(&g_primary_lock);
+    HRESULT hr = g_real_lock(surface, rect, desc, flags, event);
+    LeaveCriticalSection(&g_primary_lock);
+    return hr;
+}
+
 static HRESULT WINAPI hl_CreateSurface(IDirectDraw* dd, LPDDSURFACEDESC d, LPDIRECTDRAWSURFACE* out,
                                        IUnknown* outer) {
     DDSURFACEDESC c = *d;
@@ -680,22 +744,16 @@ static HRESULT WINAPI hl_CreateSurface(IDirectDraw* dd, LPDDSURFACEDESC d, LPDIR
         IDirectDrawSurface* old;
         (*out)->lpVtbl->AddRef(*out);
         EnterCriticalSection(&g_primary_lock);
+        if (!g_real_blt) {
+            void** vt = *(void***)*out;
+            patch(vt, 5, (void*)hl_Blt, (void**)&g_real_blt);
+            patch(vt, 7, (void*)hl_BltFast, (void**)&g_real_bltfast);
+            patch(vt, 25, (void*)hl_Lock, (void**)&g_real_lock);
+        }
         old = g_primary;
         g_primary = *out;
         LeaveCriticalSection(&g_primary_lock);
         if (old) old->lpVtbl->Release(old);
-        if (!g_real_blt) {
-            void** vt = *(void***)g_primary;
-            DWORD old;
-            g_real_blt = (dds_blt_t)vt[5];                     /* IDirectDrawSurface::Blt */
-            VirtualProtect(&vt[5], 4, PAGE_READWRITE, &old);
-            vt[5] = (void*)hl_Blt;
-            VirtualProtect(&vt[5], 4, old, &old);
-            g_real_bltfast = (dds_bltfast_t)vt[7];             /* IDirectDrawSurface::BltFast */
-            VirtualProtect(&vt[7], 4, PAGE_READWRITE, &old);
-            vt[7] = (void*)hl_BltFast;
-            VirtualProtect(&vt[7], 4, old, &old);
-        }
     }
     return hr;
 }
@@ -1000,14 +1058,15 @@ static uint8_t* g_snap;                       /* 4096x2160x4, made on first use 
 static CRITICAL_SECTION g_snap_lock;
 
 /* With g_snap_lock held: the primary into g_snap, rows of *pitch bytes. */
-static int snapshot(int* w, int* h, int* bpp, int* pitch) {
+static int snapshot(int* w, int* h, int* bpp, int* pitch, int wait) {
     DDSURFACEDESC d;
     if (!g_snap && !(g_snap = (uint8_t*)malloc((size_t)4096 * 2160 * 4))) return 0;
-    EnterCriticalSection(&g_primary_lock);
+    if (wait) EnterCriticalSection(&g_primary_lock);
+    else if (!TryEnterCriticalSection(&g_primary_lock)) return 0;
     if (!g_primary) { LeaveCriticalSection(&g_primary_lock); return 0; }
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
-    if (g_primary->lpVtbl->Lock(g_primary, NULL, &d, DDLOCK_WAIT | DDLOCK_READONLY, NULL) != DD_OK) {
+    if (g_primary->lpVtbl->Lock(g_primary, NULL, &d, DDLOCK_READONLY | (wait ? DDLOCK_WAIT : 0), NULL) != DD_OK) {
         LeaveCriticalSection(&g_primary_lock);
         return 0;
     }
@@ -1021,14 +1080,8 @@ static int snapshot(int* w, int* h, int* bpp, int* pitch) {
     return ok;
 }
 
-/* The game's picture: the primary, converted to 32-bit BGRX into `out`
- * (stride *w), at most maxw x maxh. 0 when there is no primary yet. Shared by
- * the recorder and the presenter (present.c). */
-int host_frame(uint32_t* out, int maxw, int maxh, int* pw, int* ph) {
-    int sw, sh, bpp, pitch;
-    EnterCriticalSection(&g_snap_lock);
-    if (!snapshot(&sw, &sh, &bpp, &pitch)) { LeaveCriticalSection(&g_snap_lock); return 0; }
-    int w = sw < maxw ? sw : maxw, h = sh < maxh ? sh : maxh;
+/* Convert the snapshot to BGRX with g_snap_lock held. */
+static void snapshot_bgrx(uint32_t* out, int w, int h, int bpp, int pitch) {
     for (int y = 0; y < h; y++) {
         const uint8_t* src = g_snap + (size_t)y * pitch;
         uint32_t* row = out + y * w;
@@ -1040,6 +1093,15 @@ int host_frame(uint32_t* out, int maxw, int maxh, int* pw, int* ph) {
             }
         } else memcpy(row, src, (size_t)w * 4);
     }
+}
+
+/* The recorder wants the next available frame, waiting when necessary. */
+int host_frame(uint32_t* out, int maxw, int maxh, int* pw, int* ph) {
+    int sw, sh, bpp, pitch;
+    EnterCriticalSection(&g_snap_lock);
+    if (!snapshot(&sw, &sh, &bpp, &pitch, 1)) { LeaveCriticalSection(&g_snap_lock); return 0; }
+    int w = sw < maxw ? sw : maxw, h = sh < maxh ? sh : maxh;
+    snapshot_bgrx(out, w, h, bpp, pitch);
     LeaveCriticalSection(&g_snap_lock);
     *pw = w;
     *ph = h;
@@ -1055,7 +1117,7 @@ int host_frame_hd(uint32_t* out, int maxw, int maxh, int* pw, int* ph) {
     int w, h, bpp, pitch;
     if (!ra2_vox_hd_on || !ra2_vox_hd_show) return 0;
     EnterCriticalSection(&g_snap_lock);
-    if (!snapshot(&w, &h, &bpp, &pitch)) { LeaveCriticalSection(&g_snap_lock); return -1; }
+    if (!snapshot(&w, &h, &bpp, &pitch, 1)) { LeaveCriticalSection(&g_snap_lock); return -1; }
     int N = ra2_vox_scale();
     if (N * w > maxw || N * h > maxh) N = 2;
     int ok = bpp == 16 && N * w <= maxw && N * h <= maxh;
@@ -1070,36 +1132,30 @@ int host_frame_hd(uint32_t* out, int maxw, int maxh, int* pw, int* ph) {
  * up to 3w x 3h), for a presenter that scales the base itself (present.c), so the
  * CPU no longer upscales the whole frame. *dx..*dh get the 2x sub-rect of ov
  * that changed since last call (upload only that). Returns the overlay scale,
- * 0 for 1x only (HD off), -1 when the primary is locked. */
+ * 0 when only the base is available, -1 if there is no readable frame yet.
+ * The presenter can keep the previous picture while the game is drawing. */
 int host_frame_overlay(uint32_t* base, uint32_t* ov, int maxw, int maxh, int* pw, int* ph,
                        int* dx, int* dy, int* dw, int* dh) {
     int w, h, bpp, pitch;
     *dx = *dy = *dw = *dh = 0;
-    if ((!ra2_vox_hd_on || !ra2_vox_hd_show) && !hdart_available()) return 0;
-    EnterCriticalSection(&g_snap_lock);
-    if (!snapshot(&w, &h, &bpp, &pitch)) { LeaveCriticalSection(&g_snap_lock); return -1; }
-    int N = ra2_vox_scale();                   /* 2 or 3; the Nx frame must fit maxw x maxh */
-    /* Keep the selected voxel renderer even if the overlay must be smaller.
-     * Its 2x and native-density paths fit larger modes without dropping art. */
-    int single_sample = 0;
-    if (N * w > maxw || N * h > maxh) single_sample = 2 * w > maxw || 2 * h > maxh ? 2 : 3;
-    int ok = bpp == 16 && w <= maxw && h <= maxh;
-    if (ok) {
-        for (int y = 0; y < h; y++) {
-            const uint16_t* src = (const uint16_t*)(g_snap + (size_t)y * pitch);
-            uint32_t* row = base + (size_t)y * w;
-            for (int x = 0; x < w; x++) {
-                uint16_t p = src[x];
-                uint32_t r = (p >> 11) & 31, g = (p >> 5) & 63, b = p & 31;
-                row[x] = (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
-            }
-        }
-        N = hdart_overlay(g_snap, pitch, w, h, ov, N, single_sample, dx, dy, dw, dh);
+    if (!TryEnterCriticalSection(&g_snap_lock)) return -1;
+    if (!snapshot(&w, &h, &bpp, &pitch, 0) || w > maxw || h > maxh) {
+        LeaveCriticalSection(&g_snap_lock);
+        return -1;
+    }
+    snapshot_bgrx(base, w, h, bpp, pitch);
+    int scale = 0;
+    if (bpp == 16 && ((ra2_vox_hd_on && ra2_vox_hd_show) || hdart_available())) {
+        int n = ra2_vox_scale();
+        /* Keep both kinds of artwork when the overlay must be smaller. */
+        int single_sample = n * w <= maxw && n * h <= maxh ? 0
+                          : 2 * w <= maxw && 2 * h <= maxh ? 3 : 2;
+        scale = hdart_overlay(g_snap, pitch, w, h, ov, n, single_sample, dx, dy, dw, dh);
     }
     LeaveCriticalSection(&g_snap_lock);
     *pw = w;
     *ph = h;
-    return ok ? N : 0;                         /* the scale, for the presenter's overlay texture */
+    return scale;
 }
 
 /* Headless with HD voxels: the presenter's 2x pictures, made at its pace (a
@@ -1166,7 +1222,7 @@ static DWORD WINAPI shot_dumper(LPVOID unused) {
         int w, h, bpp, pitch;
         Sleep(3000);
         EnterCriticalSection(&g_snap_lock);
-        if (!snapshot(&w, &h, &bpp, &pitch)) { LeaveCriticalSection(&g_snap_lock); continue; }
+        if (!snapshot(&w, &h, &bpp, &pitch, 1)) { LeaveCriticalSection(&g_snap_lock); continue; }
         char path[MAX_PATH];
         _snprintf(path, sizeof path - 1, "%s/shot_%02d.bmp", g_shots_dir, n++), path[sizeof path - 1] = 0;
         FILE* f = fopen(path, "wb");

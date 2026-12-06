@@ -761,13 +761,11 @@ def shell_mode_patches():
     patches[0x00540684] = ('{ if (MEM8(0xA40D0B)) { '
         'uint32_t a = eax, c = ecx, d = edx; ' + size + resize +
         'eax = a; ecx = c; edx = d; } }')
-    # Campaign and skirmish use an uncapped zero-delay timer at Fastest.
-    # Limit only that speed, at the end of one simulation tick, independent
-    # of display refresh, draw cost, and the engine's network timer.
+    # Observe the actual simulation counter. The host can pace offline
+    # Fastest; timed and network sessions keep their engine clock.
     patches[0x00540684] += (
-        ' { extern void ra2_limit_battle_ticks(int); '
-        'uint32_t mode = MEM32(0xA3D298); '
-        'ra2_limit_battle_ticks((mode == 0 || mode == 5) && !MEM32(0x839998)); }')
+        ' { extern void ra2_track_battle_tick(unsigned, unsigned); '
+        'ra2_track_battle_tick(MEM32(0xA3D298), MEM32(0x839998)); }')
     # The three returns to the shell (including aborting a mission) share the
     # same size check. Keep the original display-mode failure fallback.
     for width_jump, height_jump, set_height, set_width, done in (

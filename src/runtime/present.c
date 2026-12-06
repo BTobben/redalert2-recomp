@@ -37,8 +37,6 @@
 #include "mods.h"
 #include "recomp_target.h"
 
-int host_frame(uint32_t* out, int maxw, int maxh, int* w, int* h);   /* host.c */
-int host_frame_hd(uint32_t* out, int maxw, int maxh, int* w, int* h);   /* host.c: 2x, HD voxels */
 int host_frame_overlay(uint32_t* base, uint32_t* ov, int maxw, int maxh, int* w, int* h,
                        int* dx, int* dy, int* dw, int* dh);   /* host.c: 1x base + 2x overlay */
 HCURSOR host_menu_cursor(void);   /* host.c: the game's cursor, NULL while it draws its own */
@@ -852,6 +850,15 @@ static void forward_mouse(UINT m, WPARAM w, int x, int y) {
         g_capture_target = NULL;
 }
 
+static int forward_menu_wheel(HWND window, WPARAM flags, LPARAM screen_point) {
+    POINT point = {GET_X_LPARAM(screen_point), GET_Y_LPARAM(screen_point)}, local;
+    if (!host_menu_cursor() || !ScreenToClient(window, &point) || !PtInRect(&g_dst, point)) return 0;
+    HWND target = target_at(to_game(point.x, point.y), &local);
+    if (!target) return 0;
+    input_post_mouse(target, WM_MOUSEWHEEL, flags, screen_point);
+    return 1;
+}
+
 /* Keys go where the game's own thread has its keyboard focus: the main window
  * in a game, an edit box in a dialog. */
 static void forward_key(UINT m, WPARAM w, LPARAM l) {
@@ -1489,6 +1496,7 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM w, LPARAM l) {
 #ifdef RA2_TARGET_GAME
         if (battlefield_wheel(hw, w, l)) return 0;
 #endif
+        if (hw && forward_menu_wheel(hw, w, l)) return 0;
         forward_key(m, w, l);
         return 0;
     case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK: {
@@ -1693,36 +1701,26 @@ static DWORD WINAPI present_thread(LPVOID arg) {
         int hd = host_frame_overlay(frame, ovbuf, 4096, 2160, &gw, &gh, &dx, &dy, &dw, &dh);
         if (hd < 0) {                              /* locked: the last picture stays */
             Sleep(1);
-        } else if (hd) {                           /* 1x base + Nx overlay (hd = N) */
-            int full = gw;
-            const uint32_t* pic;
-            gw = cut_menu_band(frame, gw, gh, 1);  /* the base is 1x now */
-            gw = ui_compose(frame, gw, gh, &pic);
-            InterlockedExchange(&g_gw, gw);
-            InterlockedExchange(&g_gh, gh);
-            QueryPerformanceCounter(&t1);
-            if (gw != full) {
-                const uint32_t *mapped = overlay_with_ui(ovbuf, full, gw, gh, hd);
-                if (mapped) draw(pic, gw, gh, mapped, hd * gw, hd * gh, 0, 0, hd * gw, hd * gh);
-                else draw(pic, gw, gh, NULL, 0, 0, 0, 0, 0, 0);
-            } else {
-                draw(pic, gw, gh, ovbuf, hd * gw, hd * gh, dx, dy, dw, dh);
-            }
-            QueryPerformanceCounter(&t2);
-            frame_stats(t0, t1, t2);
-        } else if (host_frame(frame, 4096, 2160, &gw, &gh)) {
-            const uint32_t* pic;
-            gw = cut_menu_band(frame, gw, gh, 1);
-            gw = ui_compose(frame, gw, gh, &pic);
-            InterlockedExchange(&g_gw, gw);
-            InterlockedExchange(&g_gh, gh);
-            QueryPerformanceCounter(&t1);
-            draw(pic, gw, gh, NULL, 0, 0, 0, 0, 0, 0);
-            QueryPerformanceCounter(&t2);
-            frame_stats(t0, t1, t2);
-        } else {
-            Sleep(16);
+            continue;
         }
+        int full = gw;
+        const uint32_t* pic;
+        gw = cut_menu_band(frame, gw, gh, 1);
+        gw = ui_compose(frame, gw, gh, &pic);
+        InterlockedExchange(&g_gw, gw);
+        InterlockedExchange(&g_gh, gh);
+        QueryPerformanceCounter(&t1);
+        if (!hd) {
+            draw(pic, gw, gh, NULL, 0, 0, 0, 0, 0, 0);
+        } else if (gw != full) {
+            const uint32_t *mapped = overlay_with_ui(ovbuf, full, gw, gh, hd);
+            if (mapped) draw(pic, gw, gh, mapped, hd * gw, hd * gh, 0, 0, hd * gw, hd * gh);
+            else draw(pic, gw, gh, NULL, 0, 0, 0, 0, 0, 0);
+        } else {
+            draw(pic, gw, gh, ovbuf, hd * gw, hd * gh, dx, dy, dw, dh);
+        }
+        QueryPerformanceCounter(&t2);
+        frame_stats(t0, t1, t2);
     }
 }
 

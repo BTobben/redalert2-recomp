@@ -82,27 +82,22 @@ void ra2_hook_debuglog(void) {
 }
 
 #ifdef RA2_TARGET_GAME
-/* Use wall time at Fastest. Keep the cap above the game's nominal 60 Hz
- * timed setting, and give the sound and other guest threads the wait. */
-void ra2_limit_battle_ticks(int uncapped) {
-    static uint64_t next;
-    if (!uncapped) {
-        next = 0;
-        return;
-    }
+#include "sim_clock.h"
+
+void ra2_track_battle_tick(unsigned player_mode, unsigned delay) {
+    static ra2_sim_clock clock;
     uint64_t now = SDL_GetPerformanceCounter();
-    uint64_t frequency = SDL_GetPerformanceFrequency();
-    uint64_t interval = (frequency + 59) / 60;
-    if (next > now && next - now <= interval) {
-        struct timespec wait = {0, (long)((next - now) * UINT64_C(1000000000) / frequency)};
+    uint64_t hz = SDL_GetPerformanceFrequency();
+    uint64_t interval = ra2_sim_interval(player_mode, delay, hz);
+    uint64_t pending = ra2_sim_wait(&clock, now, interval);
+    if (pending) {
+        struct timespec wait = {0, (long)(pending * UINT64_C(1000000000) / hz)};
         hle_block_begin();
         while (nanosleep(&wait, &wait) != 0 && errno == EINTR) {}
         hle_block_end();
         now = SDL_GetPerformanceCounter();
     }
-    /* Preserve cadence across ordinary sleep jitter. Start a new schedule
-     * after a pause or delayed tick rather than catching up in a burst. */
-    next = next && now >= next && now - next < interval / 4 ? next + interval : now + interval;
+    ra2_sim_tick(&clock, now, hz, interval, (int)player_mode, (int)delay);
 }
 #endif
 
