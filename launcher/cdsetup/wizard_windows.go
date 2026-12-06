@@ -782,7 +782,7 @@ func (v *winWizard) refresh() {
 		}
 		ctrl[def.id].enabled(allowed && !busy)
 	}
-	progress := state.Compile
+	progress := state.Progress
 	measured := matches && state.Status == "running" && progress != nil
 	if measured {
 		ctrl[progressControl].send(0x406, 0, uintptr(progress.Total))
@@ -798,13 +798,21 @@ func (v *winWizard) refresh() {
 		case state.Status == "running":
 			elapsed := time.Since(time.Unix(state.StartedAt, 0)).Truncate(time.Second)
 			status = state.Caption
+			if status == "Installatie afronden" {
+				status = v.tr("Finishing setup", status)
+			}
 			if progress != nil {
-				status = fmt.Sprintf("%s %d%%  ·  %d/%d", v.tr("Compiling", "Compileren"), progress.Percent, progress.Done, progress.Total)
-				if progress.Seconds > 0 {
-					if progress.Seconds < 60 {
+				phase := v.tr("Compiling", "Compileren")
+				if progress.Kind == "lift" {
+					phase = v.tr("Translating game functions", "Spelfuncties omzetten")
+				}
+				status = fmt.Sprintf("%s %d%%  ·  %d/%d", phase, progress.Percent, progress.Done, progress.Total)
+				remaining := progress.Seconds - int(time.Now().Unix()-progress.MeasuredAt)
+				if progress.Seconds > 0 && remaining > 0 {
+					if remaining < 60 {
 						status += v.tr("  ·  <1 min left", "  ·  <1 min resterend")
 					} else {
-						status += fmt.Sprintf("  ·  ~%d min %s", (progress.Seconds+30)/60, v.tr("left", "resterend"))
+						status += fmt.Sprintf("  ·  ~%d min %s", (remaining+30)/60, v.tr("left", "resterend"))
 					}
 				} else if progress.Done < progress.Total {
 					status += v.tr("  ·  Estimating…", "  ·  Resterende tijd bepalen…")

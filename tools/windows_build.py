@@ -93,7 +93,6 @@ def build_host(build, target, toolkit):
     fallback = {part for part in values.get("GEN_LOW_MEMORY_CHUNKS", "").split(";") if CHUNK_NAME.fullmatch(part)}
     env = dict(os.environ, BUILD_DIR=str(build), PCRECOMP=str(toolkit), RA2_BUILD_PYTHON=sys.executable)
     jobs = build_jobs()
-    print(f"Compiling with {jobs} parallel job(s).", flush=True)
     # First retry limits memory pressure. A persistent heap error then lowers
     # optimisation for only the generated files named by the compiler.
     for _ in range(5):

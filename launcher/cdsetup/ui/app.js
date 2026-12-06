@@ -96,6 +96,8 @@ const english = new Map(Object.entries({
   "Installatiemap controleren…": "Checking the installation folder…",
   "Map controleren…": "Checking folder…",
   "Wordt bijgewerkt…": "Updating…",
+  "Spelfuncties omzetten": "Translating game functions",
+  "Installatie afronden": "Finishing setup",
   "Compileren": "Compiling",
   "Resterende tijd bepalen…": "Estimating time remaining…",
   "Snelkoppelingen bijgewerkt.": "Shortcuts updated.",
@@ -605,15 +607,16 @@ function render(next) {
     const box = byId("progress-box");
     const slot = byId(jobScreen + "-progress-slot");
     if (box.parentElement !== slot) slot.append(box);
-    setLabel(byId("phase"), next.compile ? "Compileren" : next.caption);
+    setLabel(byId("phase"), next.progress ? (next.progress.kind === "lift" ? "Spelfuncties omzetten" : "Compileren") : next.caption);
     const seconds = Math.max(0, Math.floor(Date.now() / 1000) - next.startedAt);
     const minutes = Math.floor(seconds / 60);
     setLabel(byId("elapsed"), "Looptijd " + minutes + ":" + String(seconds % 60).padStart(2, "0"));
-    const task = next.compile;
+    const task = next.progress;
     const count = task ? task.percent + "% · " + task.done + "/" + task.total : "";
     let eta = "";
-    if (task?.seconds) {
-      const minutes = task.seconds < 60 ? "<1" : "~" + Math.round(task.seconds / 60);
+    const remaining = task?.seconds ? task.seconds - Math.max(0, Math.floor(Date.now()/1000) - task.measuredAt) : 0;
+    if (remaining > 0) {
+      const minutes = remaining < 60 ? "<1" : "~" + Math.round(remaining / 60);
       eta = " · " + minutes + (languageMenu.value === "en" ? " min left" : " min resterend");
     }
     else if (task && task.done < task.total) eta = " · " + translated("Resterende tijd bepalen…");

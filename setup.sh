@@ -320,19 +320,19 @@ for g in $GAMES; do
     "$PY" "$T/pe/pe_analyze.py" "game/$exe" --json "$work/pe_analysis.json" >/dev/null
     "$PY" "$T/cpp/rtti.py" "game/$exe" -o "$work/rtti.json" --seeds "$work/rtti_seeds.json" | tail -3
   fi
-  step "$name: finding every function (about 15 minutes, once)"
+  step "$name: finding every function"
   if done_already "$work/functions.json"; then say "  done (skipping)"; else
     "$PY" "$T/disasm/disasm32.py" "game/$exe" -o "$work/functions.json" \
           --seed-functions "$work/rtti_seeds.json" > "$work/disasm.log" 2>&1 || fail "see $work/disasm.log"
     grep -E "Functions:|coverage" "$work/disasm.log"
   fi
-  step "$name: lifting to C (a minute or two)"
+  step "$name: lifting to C"
   # A lift made by an older lifter (or older patches) is made again
   # (run_lift.py --check).
   if done_already "$gen/recomp_dispatch.c" && "$PY" run_lift.py --target "$target" --check; then
     say "  done (skipping)"
   else
-    "$PY" run_lift.py --all --target "$target" > "$work/lift.log" 2>&1 || fail "see $work/lift.log"
+    "$PY" -u run_lift.py --all --target "$target" 2>&1 | tee "$work/lift.log" || fail "see $work/lift.log"
     grep "lifted" "$work/lift.log" | tail -1
   fi
   if [ "$CD_SOURCE" = 1 ]; then printf '%s\n' "$cd_digest" > "$work/cd-source.sha256"; fi

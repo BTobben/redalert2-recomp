@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBundledToolkitReusedAcrossExtractedUpdaters(t *testing.T) {
@@ -61,11 +62,11 @@ func TestBuildTaskCounterKeepsSetupStage(t *testing.T) {
 	var a installer
 	a.record("[6/7] Red Alert 2: building build-game/ra2.exe")
 	a.record("Build [37/91] Building C object recomp_0035.c.obj")
-	if a.state.Step != 6 || a.state.Total != 7 || a.state.Compile == nil || a.state.Compile.Done != 37 || a.state.Compile.Total != 91 {
+	if a.state.Step != 6 || a.state.Total != 7 || a.state.Progress == nil || a.state.Progress.Done != 37 || a.state.Progress.Total != 91 {
 		t.Fatalf("unexpected setup progress: %+v", a.state)
 	}
 	a.record("[7/7] Making the shortcuts")
-	if a.state.Step != 7 || a.state.Compile != nil {
+	if a.state.Step != 7 || a.state.Progress != nil {
 		t.Fatalf("stale build progress: %+v", a.state)
 	}
 }
@@ -74,16 +75,31 @@ func TestMeasuredCompileProgress(t *testing.T) {
 	var a installer
 	a.record("[6/7] Compiling")
 	a.record("Build progress 5/91 5700 1")
-	p := a.snapshotState().Compile
+	p := a.snapshotState().Progress
 	if p == nil || p.Done != 5 || p.Total != 91 || p.Percent != 5 || p.Seconds != 5700 || p.Jobs != 1 {
 		t.Fatalf("unexpected measured progress: %+v", p)
 	}
 	a.record("Build progress 0/86 0 1")
-	if a.state.Compile.Percent != 0 || a.state.Compile.Seconds != 0 {
+	if a.state.Progress.Percent != 0 || a.state.Progress.Seconds != 0 {
 		t.Fatal("retry retained its old estimate")
 	}
 	a.record("[7/7] Shortcuts")
-	if a.state.Compile != nil {
+	if a.state.Progress != nil {
 		t.Fatal("unmeasured phase retained compiler progress")
+	}
+}
+
+func TestFunctionProgressUsesOnlyCurrentStageTime(t *testing.T) {
+	var a installer
+	a.record("[4/5] Red Alert 2: lifting to C")
+	a.phaseStarted = time.Now().Add(-10 * time.Second)
+	a.record("[*]   400/1000 (0 err)")
+	p := a.snapshotState().Progress
+	if p == nil || p.Kind != "lift" || p.Percent != 40 || p.Seconds < 14 || p.Seconds > 16 {
+		t.Fatalf("unexpected translation progress: %+v", p)
+	}
+	a.record("[5/5] Red Alert 2: building")
+	if a.state.Progress != nil {
+		t.Fatal("translation count leaked into compilation")
 	}
 }

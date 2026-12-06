@@ -32,45 +32,49 @@ var content embed.FS
 var (
 	stepPattern     = regexp.MustCompile(`^\[(\d+)/(\d+)\] (.+)`)
 	buildPattern    = regexp.MustCompile(`^Build \[(\d+/\d+)\] `)
+	liftPattern     = regexp.MustCompile(`^\[\*\]\s+(\d+)/(\d+) \(\d+ err\)`)
 	progressPattern = regexp.MustCompile(`^Build progress (\d+)/(\d+) (\d+) (\d+)$`)
 	ansiPattern     = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 	errCancelled    = errors.New("picker cancelled")
 )
 
 type setupState struct {
-	Candidates       []string         `json:"candidates,omitempty"`
-	Preferred        string           `json:"preferred,omitempty"`
-	Root             string           `json:"root"`
-	Update           bool             `json:"update"`
-	Target           string           `json:"target,omitempty"`
-	Backup           string           `json:"backup,omitempty"`
-	Status           string           `json:"status"`
-	Step             int              `json:"step"`
-	Total            int              `json:"total"`
-	Compile          *compileProgress `json:"compile,omitempty"`
-	Caption          string           `json:"caption"`
-	StartedAt        int64            `json:"startedAt"`
-	Log              []string         `json:"log"`
-	Error            string           `json:"error"`
-	Ready            bool             `json:"ready"`
-	SourcesAvailable bool             `json:"sourcesAvailable"`
-	HDReused         bool             `json:"hdReused,omitempty"`
-	HDOnly           bool             `json:"hdOnly,omitempty"`
-	HDOutput         string           `json:"hdOutput,omitempty"`
-	HDError          string           `json:"hdError,omitempty"`
-	HDFallback       bool             `json:"hdFallback,omitempty"`
-	VisualPreviews   []previewResult  `json:"visualPreviews,omitempty"`
+	BuildTasks       string          `json:"buildTasks,omitempty"` // Older frontends expose this task count.
+	Candidates       []string        `json:"candidates,omitempty"`
+	Preferred        string          `json:"preferred,omitempty"`
+	Root             string          `json:"root"`
+	Update           bool            `json:"update"`
+	Target           string          `json:"target,omitempty"`
+	Backup           string          `json:"backup,omitempty"`
+	Status           string          `json:"status"`
+	Step             int             `json:"step"`
+	Total            int             `json:"total"`
+	Progress         *phaseProgress  `json:"progress,omitempty"`
+	Caption          string          `json:"caption"`
+	StartedAt        int64           `json:"startedAt"`
+	Log              []string        `json:"log"`
+	Error            string          `json:"error"`
+	Ready            bool            `json:"ready"`
+	SourcesAvailable bool            `json:"sourcesAvailable"`
+	HDReused         bool            `json:"hdReused,omitempty"`
+	HDOnly           bool            `json:"hdOnly,omitempty"`
+	HDOutput         string          `json:"hdOutput,omitempty"`
+	HDError          string          `json:"hdError,omitempty"`
+	HDFallback       bool            `json:"hdFallback,omitempty"`
+	VisualPreviews   []previewResult `json:"visualPreviews,omitempty"`
 }
 
-type compileProgress struct {
-	Done    int `json:"done"`
-	Total   int `json:"total"`
-	Percent int `json:"percent"`
-	Seconds int `json:"seconds"`
-	Jobs    int `json:"jobs"`
+type phaseProgress struct {
+	MeasuredAt int64  `json:"measuredAt"`
+	Kind       string `json:"kind"`
+	Done       int    `json:"done"`
+	Total      int    `json:"total"`
+	Percent    int    `json:"percent"`
+	Seconds    int    `json:"seconds"`
+	Jobs       int    `json:"jobs"`
 }
 
-func taskProgress(done, total, seconds, jobs string) *compileProgress {
+func taskProgress(kind, done, total, seconds, jobs string) *phaseProgress {
 	n, e1 := strconv.Atoi(done)
 	t, e2 := strconv.Atoi(total)
 	if e1 != nil || e2 != nil || n < 0 || t <= 0 || n > t || t > 1000000 {
@@ -78,18 +82,19 @@ func taskProgress(done, total, seconds, jobs string) *compileProgress {
 	}
 	eta, _ := strconv.Atoi(seconds)
 	workers, _ := strconv.Atoi(jobs)
-	return &compileProgress{n, t, 100 * n / t, eta, workers}
+	return &phaseProgress{MeasuredAt: time.Now().Unix(), Kind: kind, Done: n, Total: t, Percent: 100 * n / t, Seconds: eta, Jobs: workers}
 }
 
 type installer struct {
-	root     string
-	scratch  string
-	snapshot string
-	stop     chan struct{}
-	mu       sync.Mutex
-	state    setupState
-	picking  bool
-	closing  bool
+	phaseStarted time.Time
+	root         string
+	scratch      string
+	snapshot     string
+	stop         chan struct{}
+	mu           sync.Mutex
+	state        setupState
+	picking      bool
+	closing      bool
 }
 
 func main() {
@@ -626,6 +631,12 @@ func (a *installer) beginBuild(root string, discs []string, patch string, releas
 		if err == nil {
 			err = a.build(root, discs, patch, update)
 		}
+		if err == nil {
+			a.mu.Lock()
+			a.state.Progress, a.state.BuildTasks = nil, ""
+			a.state.Caption = "Installatie afronden"
+			a.mu.Unlock()
+		}
 		if err == nil && !regularFile(filepath.Join(root, gameExecutable)) {
 			err = errors.New("De build eindigde zonder een speelbare installatie.")
 		}
@@ -757,12 +768,26 @@ func (a *installer) record(line string) {
 		a.state.Step, _ = strconv.Atoi(m[1])
 		a.state.Total, _ = strconv.Atoi(m[2])
 		a.state.Caption = m[3]
-		a.state.Compile = nil
+		a.phaseStarted = time.Now()
+		a.state.Progress, a.state.BuildTasks = nil, ""
+	} else if m := liftPattern.FindStringSubmatch(line); m != nil {
+		p := taskProgress("lift", m[1], m[2], "", "1")
+		if p != nil {
+			if p.Done > 0 && !a.phaseStarted.IsZero() {
+				seconds := time.Since(a.phaseStarted).Seconds()
+				if seconds >= 5 {
+					p.Seconds = int(seconds * float64(p.Total-p.Done) / float64(p.Done))
+				}
+			}
+			a.state.Progress = p
+		}
 	} else if m := buildPattern.FindStringSubmatch(line); m != nil {
 		done, total, _ := strings.Cut(m[1], "/")
-		a.state.Compile = taskProgress(done, total, "", "")
+		a.state.BuildTasks = m[1]
+		a.state.Progress = taskProgress("compile", done, total, "", "")
 	} else if m := progressPattern.FindStringSubmatch(line); m != nil {
-		a.state.Compile = taskProgress(m[1], m[2], m[3], m[4])
+		a.state.BuildTasks = m[1] + "/" + m[2]
+		a.state.Progress = taskProgress("compile", m[1], m[2], m[3], m[4])
 		return
 	}
 	if len(a.state.Log) == 160 {

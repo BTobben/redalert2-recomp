@@ -73,7 +73,7 @@ function Exec([string[]]$cmd, [bool]$BuildDiagnostics = $false) {
     Log $line
     if ($BuildDiagnostics -and $line -match '^\[\d+/\d+\] ') {
       Write-Host "Build $line"
-    } elseif ($BuildDiagnostics -and $line -match '^(Build (?:progress |\[)|Compiling with|Recreating the generated|MSVC ran out|Retrying with lower|CMake Error)|\b(?:fatal )?error (?:[A-Z]+[0-9]+|:)') {
+    } elseif ($BuildDiagnostics -and $line -match '^(\[\*\]\s+\d+/\d+ |Build (?:progress |\[)|Compiling with|Recreating the generated|MSVC ran out|Retrying with lower|CMake Error)|\b(?:fatal )?error (?:[A-Z]+[0-9]+|:)') {
       Write-Host $line
     }
   }
@@ -287,14 +287,14 @@ foreach ($g in $Targets) {
     Run "Disassembling" ($pyargs + @("$T\disasm\disasm32.py", $exe, '-o', "$($g.Work)\functions.json", '--seed-functions', "$($g.Work)\rtti_seeds.json"))
   }
 
-  Step $n "$($g.Name): lifting to C (5 to 15 minutes)"; $n++
+  Step $n "$($g.Name): lifting to C"; $n++
   # A lift made by an older lifter (or older patches) is made again
   # (run_lift.py --check).
   $env:PCRECOMP = $Toolkit
   if ((Test-Path "$($g.Gen)\recomp_dispatch.c") -and -not $RebuildCatalog -and
       (Exec ($pyargs + @('run_lift.py', '--target', $g.Target, '--check'))) -eq 0) { Say "  Already done (skipping)." }
   else {
-    Run "Lifting" ($pyargs + @('run_lift.py', '--all', '--target', $g.Target))
+    Run "Lifting" ($pyargs + @('-u', 'run_lift.py', '--all', '--target', $g.Target)) $true
   }
 
   if ($CdTarget) { Set-Content -LiteralPath $cdStamp -Value $cdHash -Encoding ASCII }
