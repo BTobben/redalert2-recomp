@@ -86,15 +86,15 @@ func taskProgress(kind, done, total, seconds, jobs string) *phaseProgress {
 }
 
 type installer struct {
-	phaseStarted time.Time
-	root         string
-	scratch      string
-	snapshot     string
-	stop         chan struct{}
-	mu           sync.Mutex
-	state        setupState
-	picking      bool
-	closing      bool
+	liftStarted time.Time
+	root        string
+	scratch     string
+	snapshot    string
+	stop        chan struct{}
+	mu          sync.Mutex
+	state       setupState
+	picking     bool
+	closing     bool
 }
 
 func main() {
@@ -768,13 +768,16 @@ func (a *installer) record(line string) {
 		a.state.Step, _ = strconv.Atoi(m[1])
 		a.state.Total, _ = strconv.Atoi(m[2])
 		a.state.Caption = m[3]
-		a.phaseStarted = time.Now()
+		a.liftStarted = time.Time{}
 		a.state.Progress, a.state.BuildTasks = nil, ""
+	} else if strings.HasPrefix(line, "[*] split entries (") {
+		// Function discovery finishes here. Its one-off cost does not recur for each chunk.
+		a.liftStarted = time.Now()
 	} else if m := liftPattern.FindStringSubmatch(line); m != nil {
 		p := taskProgress("lift", m[1], m[2], "", "1")
 		if p != nil {
-			if p.Done > 0 && !a.phaseStarted.IsZero() {
-				seconds := time.Since(a.phaseStarted).Seconds()
+			if p.Done > 0 && !a.liftStarted.IsZero() {
+				seconds := time.Since(a.liftStarted).Seconds()
 				if seconds >= 5 {
 					p.Seconds = int(seconds * float64(p.Total-p.Done) / float64(p.Done))
 				}

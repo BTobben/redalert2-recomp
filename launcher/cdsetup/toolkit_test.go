@@ -92,14 +92,18 @@ func TestMeasuredCompileProgress(t *testing.T) {
 func TestFunctionProgressUsesOnlyCurrentStageTime(t *testing.T) {
 	var a installer
 	a.record("[4/5] Red Alert 2: lifting to C")
-	a.phaseStarted = time.Now().Add(-10 * time.Second)
+	a.record("[*] split entries (the middle of the function before them): 453, 116s")
+	if a.liftStarted.IsZero() || time.Since(a.liftStarted) > time.Second {
+		t.Fatal("setup time was included in the translation rate")
+	}
+	a.liftStarted = time.Now().Add(-10 * time.Second)
 	a.record("[*]   400/1000 (0 err)")
 	p := a.snapshotState().Progress
 	if p == nil || p.Kind != "lift" || p.Percent != 40 || p.Seconds < 14 || p.Seconds > 16 {
 		t.Fatalf("unexpected translation progress: %+v", p)
 	}
 	a.record("[5/5] Red Alert 2: building")
-	if a.state.Progress != nil {
+	if a.state.Progress != nil || !a.liftStarted.IsZero() {
 		t.Fatal("translation count leaked into compilation")
 	}
 }
