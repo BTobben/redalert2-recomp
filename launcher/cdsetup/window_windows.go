@@ -120,24 +120,26 @@ func runWindowsWizard(a *installer) error {
 	if dpi == 0 {
 		dpi = 96
 	}
-	font, _, _ := gdi32.NewProc("CreateFontW").Call(
-		uintptr(-int(dpi*9/72)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, uintptr(unsafe.Pointer(wide("Segoe UI"))))
+	font := createWizardFont(int(dpi), 9, 400, "Segoe UI")
 	if font != 0 {
 		defer gdi32.NewProc("DeleteObject").Call(font)
 	} else {
 		font = stockFont
 	}
-	heading, _, _ := gdi32.NewProc("CreateFontW").Call(
-		uintptr(-int(dpi*18/72)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, uintptr(unsafe.Pointer(wide("Segoe UI"))))
+	heading := createWizardFont(int(dpi), 20, 750, "Segoe UI")
 	if heading != 0 {
 		defer gdi32.NewProc("DeleteObject").Call(heading)
 	} else {
 		heading = font
 	}
+	theme := newSetupTheme(int(dpi))
+	if theme != nil {
+		defer theme.close()
+	}
 	common := [2]uint32{8, 0x20} // ICC_PROGRESS_CLASS
 	syscall.NewLazyDLL("comctl32.dll").NewProc("InitCommonControlsEx").Call(uintptr(unsafe.Pointer(&common)))
 	language, _, _ := kernel32.NewProc("GetUserDefaultUILanguage").Call()
-	view := &winWizard{installer: a, instance: instance, font: font, headingFont: heading, dpi: int(dpi),
+	view := &winWizard{installer: a, instance: instance, font: font, headingFont: heading, dpi: int(dpi), theme: theme,
 		dutch: language&0x3ff == 0x13, controls: map[uintptr]winControl{}, complete: make(chan func(), 1)}
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
 	icon, _, _ := user32.NewProc("LoadIconW").Call(instance, 101)
@@ -150,8 +152,12 @@ func runWindowsWizard(a *installer) error {
 	if result == 0 {
 		return fmt.Errorf("RegisterClassW: %w", err)
 	}
-	const style = 0x00cf0000 // WS_OVERLAPPEDWINDOW
-	size := winRect{right: int32(view.px(750)), bottom: int32(view.px(598))}
+	const style = 0x00cf0000 | 0x02000000 // WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
+	width := 750
+	if theme != nil {
+		width = 968
+	}
+	size := winRect{right: int32(view.px(width)), bottom: int32(view.px(600))}
 	if proc := user32.NewProc("AdjustWindowRectExForDpi"); proc.Find() == nil {
 		proc.Call(uintptr(unsafe.Pointer(&size)), style, 0, 0, dpi)
 	} else {
@@ -163,6 +169,9 @@ func runWindowsWizard(a *installer) error {
 		return fmt.Errorf("CreateWindowExW: %w", err)
 	}
 	view.window = hwnd
+	if theme != nil {
+		theme.styleWindow(hwnd)
+	}
 	if err := view.createControls(); err != nil {
 		destroyWindow.Call(hwnd)
 		return err
@@ -198,6 +207,38 @@ func runWindowsWizard(a *installer) error {
 
 func (v *winWizard) windowProc(hwnd, message, wParam, lParam uintptr) uintptr {
 	switch message {
+	case 0x14: // WM_ERASEBKGND
+		if v.theme != nil {
+			return 1
+		}
+	case 0x0F: // WM_PAINT
+		if v.theme != nil {
+			v.paintSetup(hwnd)
+			return 0
+		}
+	case 0x2B: // WM_DRAWITEM
+		if v.theme != nil && v.drawSetupControl((*winDrawItem)(unsafe.Pointer(lParam))) {
+			return 1
+		}
+	case 0x133, 0x134: // WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX
+		if theme := v.theme; theme != nil {
+			return theme.colors(wParam, setupField, setupText, theme.fieldBrush)
+		}
+	case 0x135, 0x138: // WM_CTLCOLORBTN, WM_CTLCOLORSTATIC
+		if theme := v.theme; theme != nil {
+			id, _, _ := user32.NewProc("GetDlgCtrlID").Call(lParam)
+			switch {
+			case id == logControl || id == alliedPath || id == sovietPath || id == patchPath || id == hdSource || id == location:
+				return theme.colors(wParam, setupField, setupMuted, theme.fieldBrush)
+			case id >= alliedLabel && id <= hdOpen:
+				return theme.colors(wParam, setupCard, setupText, theme.cardBrush)
+			case id == introControl || id == logLabel:
+				return theme.colors(wParam, setupBase, setupMuted, theme.baseBrush)
+			case id == statusControl:
+				return theme.colors(wParam, setupBase, setupAmber, theme.baseBrush)
+			}
+			return theme.colors(wParam, setupBase, setupText, theme.baseBrush)
+		}
 	case 0x24: // WM_GETMINMAXINFO
 		// MINMAXINFO is five POINTs. The fourth is the minimum tracking size.
 		points := (*[10]int32)(unsafe.Pointer(lParam))

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unsafe"
 )
@@ -58,12 +59,14 @@ const (
 	progressControl
 	logControl
 	fullLog
+	logLabel
 )
 
 type winWizard struct {
 	installer                           *installer
 	instance, window, font, headingFont uintptr
-	dpi                                 int
+	dpi, heroWidth                      int
+	theme                               *setupTheme
 	dutch, updating, pending, captured  bool
 	complete                            chan func()
 	controls                            map[uintptr]winControl
@@ -82,7 +85,7 @@ type controlDef struct {
 }
 
 var wizardControls = []controlDef{
-	{titleControl, "STATIC", "Red Alert 2 Recomp", "Red Alert 2 Recomp", 0, 0},
+	{titleControl, "STATIC", "", "", 0x4000, 0},
 	{modeInstall, "BUTTON", "Install", "Installeren", wsTabStop | wsGroup | 9, 0},
 	{modeUpdate, "BUTTON", "Update", "Updaten", wsTabStop | 9, 0},
 	{languageControl, "COMBOBOX", "", "", wsTabStop | wsGroup | wsVScroll | 3, 0},
@@ -128,6 +131,7 @@ var wizardControls = []controlDef{
 	{progressControl, "msctls_progress32", "", "", 0, 0},
 	{logControl, "EDIT", "", "", wsTabStop | wsVScroll | 4 | 0x40 | 0x800, wsExClientEdge},
 	{fullLog, "BUTTON", "Open setup.log", "Setup.log openen", wsTabStop, 0},
+	{logLabel, "STATIC", "Build log", "Bouwlog", 0, 0},
 }
 
 func (v *winWizard) px(x int) int { return (x*v.dpi + 48) / 96 }
@@ -139,8 +143,20 @@ func (v *winWizard) tr(english, dutch string) string {
 }
 func (v *winWizard) createControls() error {
 	for _, def := range wizardControls {
-		handle, _, err := createWindow.Call(def.exStyle, uintptr(unsafe.Pointer(wide(def.class))), uintptr(unsafe.Pointer(wide(v.tr(def.english, def.dutch)))),
-			wsChild|wsVisible|def.style, 0, 0, 0, 0, v.window, def.id, v.instance, 0)
+		style, exStyle := def.style, def.exStyle
+		if v.theme != nil {
+			if def.class == "EDIT" {
+				exStyle &^= wsExClientEdge
+			}
+			switch {
+			case def.class == "BUTTON" && style&15 <= 1:
+				style = style&^15 | 11 // BS_OWNERDRAW
+			case def.class == "COMBOBOX":
+				style |= 0x10 | 0x200 // CBS_OWNERDRAWFIXED | CBS_HASSTRINGS
+			}
+		}
+		handle, _, err := createWindow.Call(exStyle, uintptr(unsafe.Pointer(wide(def.class))), uintptr(unsafe.Pointer(wide(v.tr(def.english, def.dutch)))),
+			wsChild|wsVisible|style, 0, 0, 0, 0, v.window, def.id, v.instance, 0)
 		if handle == 0 {
 			return fmt.Errorf("CreateWindowExW (%s): %w", def.class, err)
 		}
@@ -151,6 +167,22 @@ func (v *winWizard) createControls() error {
 			font = v.headingFont
 		}
 		ctrl.send(wmSetFont, font, 0)
+		if v.theme != nil {
+			switch def.class {
+			case "COMBOBOX":
+				ctrl.send(0x153, ^uintptr(0), uintptr(v.px(20))) // CB_SETITEMHEIGHT, selection
+				ctrl.send(0x153, 0, uintptr(v.px(24)))
+			case "EDIT":
+				inset := uintptr(v.px(6))
+				ctrl.send(0xd3, 3, inset|(inset<<16)) // EM_SETMARGINS
+			}
+			if def.id == progressControl {
+				setTheme := syscall.NewLazyDLL("uxtheme.dll").NewProc("SetWindowTheme")
+				setTheme.Call(handle, uintptr(unsafe.Pointer(wide(""))), uintptr(unsafe.Pointer(wide(""))))
+				ctrl.send(0x409, 0, uintptr(setupCopper)) // PBM_SETBARCOLOR
+				ctrl.send(0x2001, 0, uintptr(setupField)) // PBM_SETBKCOLOR
+			}
+		}
 	}
 	v.fill(languageControl, []string{"English", "Nederlands"})
 	if v.dutch {
@@ -189,7 +221,7 @@ var methods = []string{"auto", "cpu", "learned", "vulkan", "off"}
 
 func (v *winWizard) localize() {
 	for _, def := range wizardControls {
-		if def.english != "" && def.id != titleControl {
+		if def.english != "" {
 			v.controls[def.id].set(v.tr(def.english, def.dutch))
 		}
 	}
@@ -213,62 +245,76 @@ func (v *winWizard) layout() {
 	var client winRect
 	getClientRect.Call(v.window, uintptr(unsafe.Pointer(&client)))
 	width, height := int(client.right)*96/v.dpi, int(client.bottom)*96/v.dpi
-	margin, row := 20, width-40
-	v.move(titleControl, margin, 15, row-130, 34)
-	v.move(languageControl, width-140, 17, 120, 165)
-	v.move(modeInstall, margin, 49, 116, 24)
-	v.move(modeUpdate, margin+132, 49, 116, 24)
-	v.move(introControl, margin, 78, row, 19)
+	v.heroWidth = 0
+	if v.theme != nil && width >= 900 {
+		v.heroWidth = min(280, width-666)
+	}
+	const margin = 25
+	left, right := v.heroWidth+margin, width-margin
+	row := right - left
+	headingWidth := row - 135
+	if v.theme != nil && v.heroWidth == 0 {
+		headingWidth -= 141
+	}
+	v.move(titleControl, left, 14, headingWidth, 38)
+	v.move(languageControl, right-120, 22, 120, 165)
+	v.move(modeInstall, left, 58, 124, 24)
+	v.move(modeUpdate, left+140, 58, 124, 24)
+	v.move(introControl, left, 86, row, 19)
 	for i, line := range [][4]uintptr{{alliedLabel, alliedPath, alliedFolder, alliedImage}, {sovietLabel, sovietPath, sovietFolder, sovietImage}, {patchLabel, patchPath, 0, patchBrowse}, {locationLabel, location, chooseLocation, checkLocation}} {
-		y := 105 + i*47
+		y := 119 + i*44
 		if i == 3 {
-			y = 105
+			y = 121
 		}
-		v.move(line[0], margin, y, row, 18)
-		editHeight := 24
+		v.move(line[0], left, y, row, 16)
+		editHeight := 22
 		if i == 3 {
 			editHeight = 190
 		}
 		two := line[2] != 0
 		fieldWidth := row - 132
 		if two {
-			fieldWidth -= 120
+			fieldWidth -= 112
 		}
-		v.move(line[1], margin, y+18, fieldWidth, editHeight)
+		v.move(line[1], left, y+17, fieldWidth, editHeight)
 		if two {
-			v.move(line[2], width-260, y+18, 110, 24)
+			v.move(line[2], right-236, y+17, 104, 24)
 		}
-		v.move(line[3], width-145, y+18, 125, 24)
+		v.move(line[3], right-124, y+17, 124, 24)
 	}
-	v.move(copyAllied, margin, 245, 268, 25)
+	v.move(copyAllied, left, 253, 270, 22)
 	for i, line := range [][2]uintptr{{resolutionLabel, resolutionControl}, {filterLabel, filterControl}, {windowLabel, windowControl}} {
-		col := row / 3
-		v.move(line[0], margin+i*col, 163, col-8, 20)
-		v.move(line[1], margin+i*col, 183, col-8, 230)
+		col := (row + 8) / 3
+		v.move(line[0], left+i*col, 174, col-8, 18)
+		v.move(line[1], left+i*col, 193, col-8, 227)
 	}
-	v.move(displaySave, margin, 220, 204, 26)
-	v.move(capturePreset, margin+213, 220, 186, 26)
+	v.move(displaySave, left, 232, 183, 28)
+	v.move(capturePreset, left+191, 232, 163, 28)
 	if v.updating {
-		v.move(placementButton, margin+408, 220, row-408, 26)
+		v.move(placementButton, left+362, 232, row-362, 28)
 	} else {
-		v.move(placementButton, width-269, 245, 249, 25)
+		v.move(placementButton, right-249, 251, 249, 24)
 	}
-	v.move(hdLabel, margin, 283, 138, 20)
-	v.move(hdMethod, margin+140, 279, row-140, 175)
-	v.move(hdSourceLabel, margin, 316, row, 18)
-	v.move(hdSource, margin, 333, row-130, 24)
-	v.move(hdBrowse, width-141, 333, 121, 24)
-	v.move(hdTerrain, margin, 365, 136, 23)
-	v.move(hdMenu, margin+143, 365, 120, 23)
-	v.move(hdPrepare, width-314, 364, 151, 25)
-	v.move(hdOpen, width-155, 364, 135, 25)
-	v.move(primaryAction, margin, 401, 138, 28)
-	v.move(playButton, margin+148, 401, 107, 28)
-	v.move(fullLog, margin+265, 401, 148, 28)
-	v.move(closeButton, width-123, 401, 103, 28)
-	v.move(statusControl, margin, 438, row, 20)
-	v.move(progressControl, margin, 463, row, 15)
-	v.move(logControl, margin, 488, row, max(62, height-508))
+	v.move(hdLabel, left, 306, 137, 20)
+	v.move(hdMethod, left+143, 302, row-143, 169)
+	v.move(hdSourceLabel, left, 336, row, 17)
+	v.move(hdSource, left, 354, row-126, 24)
+	v.move(hdBrowse, right-118, 354, 118, 24)
+	v.move(hdTerrain, left, 382, 131, 23)
+	v.move(hdMenu, left+137, 382, 110, 23)
+	v.move(hdPrepare, right-294, 382, 145, 24)
+	v.move(hdOpen, right-141, 382, 141, 24)
+	v.move(primaryAction, left, 426, 150, 34)
+	v.move(playButton, left+158, 426, 100, 34)
+	v.move(fullLog, left+266, 426, 142, 34)
+	v.move(closeButton, right-104, 426, 104, 34)
+	v.move(statusControl, left, 469, row, 20)
+	v.move(progressControl, left, 490, row, 8)
+	v.move(logLabel, left, 497, row, 18)
+	v.move(logControl, left, 518, row, max(28, height-536))
+	if v.theme != nil {
+		invalidate.Call(v.window, 0, 0)
+	}
 }
 
 func (v *winWizard) selection(id uintptr, choices []string) string {
@@ -346,17 +392,20 @@ func (v *winWizard) check(path string) {
 			info := result.(map[string]any)
 			v.controls[location].set(info["path"].(string))
 			v.verified = info
-			switch {
-			case v.verified["conflict"] != nil:
-				v.message = fmt.Sprint(v.verified["conflict"])
-			case v.verified["count"].(int) == 0:
-				v.message = v.tr("Source files are up to date. You can rebuild.", "Bronbestanden zijn actueel. Je kunt opnieuw bouwen.")
-			default:
-				v.message = v.tr("Installation verified. Ready to update.", "Installatie gecontroleerd. Je kunt updaten.")
-			}
+			v.message = v.verifiedStatus()
 			focusWindow.Call(uintptr(v.controls[primaryAction]))
 		}
 	})
+}
+
+func (v *winWizard) verifiedStatus() string {
+	if conflict := v.verified["conflict"]; conflict != nil {
+		return fmt.Sprint(conflict)
+	}
+	if count, _ := v.verified["count"].(int); count == 0 {
+		return v.tr("Source files are up to date. You can rebuild.", "Bronbestanden zijn actueel. Je kunt opnieuw bouwen.")
+	}
+	return v.tr("Installation verified. Ready to update.", "Installatie gecontroleerd. Je kunt updaten.")
 }
 
 func (v *winWizard) managePlacement(path string) {
@@ -436,8 +485,12 @@ func (v *winWizard) command(id uintptr) {
 		v.layout()
 		v.message = ""
 	case languageControl:
+		verifiedMessage := v.verified != nil && v.message == v.verifiedStatus()
 		v.dutch = ctrl[id].send(cbGetCurSel, 0, 0) == 1
 		v.localize()
+		if verifiedMessage {
+			v.message = v.verifiedStatus()
+		}
 	case closeButton:
 		destroyWindow.Call(v.window)
 		return
@@ -568,6 +621,7 @@ func (v *winWizard) refresh() {
 	}
 	matches := state.Update == v.updating && (state.Target == "" || state.Target == v.target())
 	intro := v.tr("Choose both original English Red Alert 2 CDs or disc images.", "Kies beide originele Engelstalige cd’s of cd-images van Red Alert 2.")
+	heading := v.tr("Install Recomp", "Recomp installeren")
 	primary := v.tr("Install", "Installeren")
 	ok := state.SourcesAvailable || (v.captured || strings.TrimSpace(ctrl[alliedPath].text()) != "") && strings.TrimSpace(ctrl[sovietPath].text()) != ""
 	if v.captured && !state.SourcesAvailable {
@@ -579,8 +633,12 @@ func (v *winWizard) refresh() {
 	}
 	if v.updating {
 		intro = v.tr("Select the Recomp folder, then check it before updating.", "Selecteer de Recomp-map en controleer die voordat je updatet.")
+		heading = v.tr("Update Recomp", "Recomp updaten")
 		primary = v.tr("Update", "Updaten")
 		ok = hasTarget && v.verified["conflict"] == nil
+	}
+	if ctrl[titleControl].text() != heading {
+		ctrl[titleControl].set(heading)
 	}
 	if ctrl[introControl].text() != intro {
 		ctrl[introControl].set(intro)
