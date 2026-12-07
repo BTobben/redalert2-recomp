@@ -39,6 +39,8 @@ var (
 )
 
 type setupState struct {
+	copiedFrom       string
+	folderDecided    bool
 	BuildTasks       string          `json:"buildTasks,omitempty"` // Older frontends expose this task count.
 	Candidates       []string        `json:"candidates,omitempty"`
 	Preferred        string          `json:"preferred,omitempty"`
@@ -557,6 +559,7 @@ func (a *installer) startBuild(w http.ResponseWriter, r *http.Request) {
 }
 
 type installRequest struct {
+	Placement   buildPlacement
 	Discs       [2]string `json:"discs"`
 	Reuse       bool      `json:"reuse"`
 	UseSnapshot bool      `json:"useSnapshot"`
@@ -604,18 +607,29 @@ func (a *installer) install(request installRequest) error {
 	if err != nil {
 		return setupError{http.StatusBadRequest, err.Error()}
 	}
-	release, err := reserveBuild(a.root)
+	if request.Placement != "" && !request.Reuse {
+		return setupError{http.StatusBadRequest, "Selecteer een bestaande installatie om opnieuw te bouwen."}
+	}
+	root, release, err := a.reserveBuildFolder(a.root, request.Placement)
 	if err != nil {
 		return setupError{http.StatusConflict, err.Error()}
 	}
-	a.beginBuild(a.root, discs, request.Patch, release, false, nil, hd, nil)
+	var prepare func() (string, error)
+	if request.Placement == buildExisting {
+		prepare = a.prepareUpdate(root)
+	}
+	a.beginBuild(root, discs, request.Patch, release, false, prepare, hd, nil)
+	a.state.folderDecided = request.Reuse
+	if request.Placement == copyThenBuild {
+		a.state.copiedFrom = a.root
+	}
 	return nil
 }
 
 // Caller holds a.mu and the target installation lock.
 func (a *installer) beginBuild(root string, discs []string, patch string, release func(), update bool, prepare func() (string, error), hd hdRequest, display *updateRequest) {
 	a.state = setupState{
-		Candidates: a.state.Candidates, Preferred: a.state.Preferred, Root: a.root, Target: root, Update: update, Status: "running", Caption: "Installatie voorbereiden", StartedAt: time.Now().Unix(),
+		Candidates: a.state.Candidates, Preferred: a.state.Preferred, Root: a.root, Target: root, Update: update || root != a.root, Status: "running", Caption: "Installatie voorbereiden", StartedAt: time.Now().Unix(),
 		Log: []string{}, SourcesAvailable: a.sourcesAvailable(),
 	}
 	go func() {

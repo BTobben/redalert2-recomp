@@ -163,6 +163,18 @@
       </form>
     </div>
   </main>
+  <dialog id="build-folder-dialog" aria-labelledby="build-folder-title">
+    <form method="dialog">
+      <h2 id="build-folder-title" data-en="Where should Setup build the game?">Waar wil je het spel bouwen?</h2>
+      <p id="build-folder-note"></p>
+      <p id="build-folder-path" class="folder-path"></p>
+      <div class="bottom">
+        <button value="cancel" autofocus data-en="Cancel">Annuleren</button>
+        <button value="here" data-en="Build in current folder">In huidige map bouwen</button>
+        <button value="programs" class="primary" data-en="Build in programs folder">In programmamap bouwen</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="placement-dialog" aria-labelledby="placement-title">
     <h2 id="placement-title"></h2>
     <div id="copy-offer">

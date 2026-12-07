@@ -92,6 +92,9 @@ const english = new Map(Object.entries({
   "Bestanden worden gekopieerd…": "Copying files…",
   "Snelkoppelingen worden bijgewerkt…": "Updating shortcuts…",
   "De doelmap is al in gebruik.": "The destination folder is already in use.",
+  "Setup kopieert de installatie eerst naar de programmamap. Je huidige map blijft bewaard.": "Setup will first copy the installation to the programs folder. Your current folder will be kept.",
+  "In deze programmamap staat al een installatie die je kunt bijwerken.": "Setup can update the installation already in this programs folder.",
+  "Installatie naar de programmamap kopiëren…": "Copying installation to the programs folder…",
   "Je werkt nu in de programmamap.": "You are now using the programs folder.",
   "Installatiemap controleren…": "Checking the installation folder…",
   "Map controleren…": "Checking folder…",
@@ -297,7 +300,7 @@ async function selectLocation(browse, prompt = false) {
       locationField.value = selection.path;
     }
     checkingLabel();
-    const result = await request("location", {path: locationField.value.trim()});
+    const result = await request("location", {path: locationField.value.trim(), shortcutsOnly: prompt});
     if (generation !== folderGeneration) return;
     locationField.value = result.path;
     verified = result;
@@ -318,7 +321,7 @@ async function selectLocation(browse, prompt = false) {
     byId("placement-open").hidden = !(options && (options.destination || options.desktop || options.menu));
     byId("placement-note").hidden = !result.placementError;
     byId("placement-note").textContent = result.placementError || "";
-    if (prompt && !result.conflict && !byId("placement-open").hidden) offerPlacement();
+    if (prompt && !result.conflict && (result.shortcuts?.desktop || result.shortcuts?.menu)) offerPlacement(result.shortcuts);
   } catch (error) {
     if (generation !== folderGeneration) return;
     clearLocation();
@@ -334,8 +337,9 @@ async function selectLocation(browse, prompt = false) {
 }
 
 const placementDialog = byId("placement-dialog");
-function offerPlacement() {
-  const options = verified.placement;
+let dialogPlacement;
+function offerPlacement(options) {
+  dialogPlacement = options;
   const destination = options.destination;
   setLabel(byId("placement-title"), destination ? "Naar de programmamap?" : "Snelkoppelingen toevoegen?");
   byId("copy-offer").hidden = !destination || options.existing;
@@ -350,12 +354,12 @@ function offerPlacement() {
   setLabel(byId("placement-accept"), options.existing ? "Installatie gebruiken" : destination ? "Kopiëren en verdergaan" : "Snelkoppelingen opslaan");
   placementDialog.showModal();
 }
-byId("placement-open").addEventListener("click", offerPlacement);
+byId("placement-open").addEventListener("click", () => offerPlacement(verified.placement));
 byId("placement-cancel").addEventListener("click", () => placementDialog.close());
 placementDialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
 byId("placement-accept").addEventListener("click", async () => {
   if (busy || !verified) return;
-  const options = verified.placement;
+  const options = dialogPlacement;
   if (options.existing) {
     placementDialog.close();
     clearLocation();
@@ -414,6 +418,32 @@ byId("external-scale").addEventListener("click", () => {
   applyUpdate(true, true);
 });
 
+async function chooseBuildFolder(options) {
+  if (!options?.destination) return "here";
+  const dialog = byId("build-folder-dialog");
+  setLabel(byId("build-folder-note"), options.existing
+    ? "In deze programmamap staat al een installatie die je kunt bijwerken."
+    : "Setup kopieert de installatie eerst naar de programmamap. Je huidige map blijft bewaard.");
+  byId("build-folder-path").textContent = options.destination;
+  dialog.returnValue = "cancel";
+  const closed = new Promise(resolve => dialog.addEventListener("close", resolve, {once: true}));
+  dialog.showModal();
+  await closed;
+  if (dialog.returnValue === "programs") return options.existing ? "existing" : "copy";
+  return dialog.returnValue;
+}
+
+async function showBuild(state) {
+  if (state.update && state.target !== verified?.path) {
+    clearLocation();
+    locationField.value = state.target;
+    byId("selected-location").textContent = state.target;
+  }
+  render(state);
+  busy = false;
+  await refresh();
+}
+
 async function applyUpdate(displayOnly, external = false) {
   if (busy || checkingFolder || !verified || (!displayOnly && verified.conflict)) return;
   busy = true;
@@ -437,9 +467,10 @@ async function applyUpdate(displayOnly, external = false) {
       byId("backup-path").textContent = result.backup;
       byId("backup-info").hidden = !result.backup;
     } else {
-      const state = await request("update", {...display, ...hdOptions(hdUpdate)});
-      render(state);
-      await refresh();
+      const placement = await chooseBuildFolder(verified.placement);
+      if (placement === "cancel") return;
+      if (placement === "copy") setLabel(status, "Installatie naar de programmamap kopiëren…");
+      await showBuild(await request("update", {...display, placement, ...hdOptions(hdUpdate)}));
     }
   } catch (error) {
     setLabel(status,error.message);
@@ -649,7 +680,7 @@ async function refresh() {
     const state = await request("state");
     const finishedUpdate = current.update && current.status === "running" && state.status === "done";
     render(state);
-    if (finishedUpdate && screen === "update" && !state.hdOnly && verified) {
+    if (finishedUpdate && screen === "update" && !state.hdOnly && locationField.value === state.target) {
       await selectLocation(false, true);
       if (verified) render(state);
     }
@@ -686,10 +717,15 @@ async function build(reuse) {
   synchronize();
   notify("");
   try {
-    const next = await request("build", {reuse, useSnapshot: snapshot, discs: [allied.value, soviet.value],
-      patch: byId("patch").value, ...hdOptions(hdInstall)});
-    render(next);
-    await refresh();
+    let placement = "";
+    if (reuse && current.candidates?.length) {
+      const origin = await request("location", {path: current.root});
+      placement = await chooseBuildFolder(origin.placement);
+      if (placement === "cancel") return;
+      if (placement === "copy") notify("Installatie naar de programmamap kopiëren…");
+    }
+    await showBuild(await request("build", {reuse, placement, useSnapshot: snapshot, discs: [allied.value, soviet.value],
+      patch: byId("patch").value, ...hdOptions(hdInstall)}));
   } catch (error) {
     notify(error.message);
   } finally {

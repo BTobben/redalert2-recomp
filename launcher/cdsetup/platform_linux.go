@@ -103,7 +103,10 @@ func buildCommand(root, output, toolkit string, discs []string, patch string, up
 	return cmd
 }
 
-func inspectPlacement(root string) (*placementPlan, error)       { return nil, nil }
+func placementDestination(string) placementPlan { return placementPlan{} }
+func inspectPlacement(root, shortcutSource string, offerFolder bool) (*placementPlan, error) {
+	return nil, nil
+}
 func installLinks(source, root string, desktop, menu bool) error { return errors.New("Windows only") }
 func preferredInstall() string                                   { return "" }
 

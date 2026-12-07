@@ -62,32 +62,42 @@ func installCandidates(root string) []string {
 	desktop, downloads := userLocations()
 	return discoverInstalls(root, desktop, downloads)
 }
-func inspectPlacement(source string) (*placementPlan, error) {
-	plan := &placementPlan{}
+func placementDestination(source string) placementPlan {
+	plan := placementPlan{}
 	desktop, downloads := userLocations()
-	target := source
 	if below(desktop, source) || below(downloads, source) {
 		dst := programDestination()
 		if dst != "" && !strings.EqualFold(source, dst) && !below(source, dst) {
 			_, err := os.Lstat(dst)
 			if errors.Is(err, os.ErrNotExist) {
 				plan.Destination = dst
-				target = dst
 			} else if dst == preferredInstall() {
 				plan.Destination = dst
 				plan.Existing = true
 			}
 		}
 	}
-	if regularFile(hostPath(source)) {
-		links, err := windowsLinks(source, target, false, false)
+	return plan
+}
+
+func inspectPlacement(root, shortcutSource string, offerFolder bool) (*placementPlan, error) {
+	plan := placementPlan{}
+	target := root
+	if offerFolder {
+		plan = placementDestination(root)
+		if plan.Destination != "" && !plan.Existing {
+			target = plan.Destination
+		}
+	}
+	if regularFile(hostPath(root)) {
+		links, err := windowsLinks(shortcutSource, target, false, false)
 		if err != nil {
-			return plan, err
+			return &plan, err
 		}
 		plan.Desktop = links.Desktop
 		plan.Menu = links.Menu
 	}
-	return plan, nil
+	return &plan, nil
 }
 func windowsLinks(source, root string, desktop, menu bool) (placementPlan, error) {
 	header := fmt.Sprintf("$source=%s\n$root=%s\n$writeDesktop=$%t\n$writeMenu=$%t\n", psQuote(source), psQuote(root), desktop, menu)

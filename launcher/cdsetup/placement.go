@@ -168,7 +168,8 @@ func (a *installer) placeInstallation(ctx context.Context, choice placementReque
 	a.picking = true
 	a.mu.Unlock()
 	defer func() { a.mu.Lock(); a.picking = false; a.mu.Unlock() }()
-	plan, err := inspectPlacement(root)
+	source := a.snapshotState().linkSource(root)
+	plan, err := inspectPlacement(root, source, choice.Relocate)
 	if err != nil && (plan == nil || !choice.Relocate || choice.Desktop || choice.Menu) {
 		return nil, setupError{500, err.Error()}
 	}
@@ -180,21 +181,72 @@ func (a *installer) placeInstallation(ctx context.Context, choice placementReque
 		if plan.Destination == "" || plan.Existing {
 			return nil, setupError{409, "De doelmap is al in gebruik."}
 		}
-		release, err := reserveBuild(root)
-		if err != nil {
-			return nil, setupError{409, err.Error()}
-		}
-		defer release()
 		target = plan.Destination
-		if err = copyInstallation(ctx, root, target); err != nil {
+		if err = copyIdleInstallation(ctx, root, target); err != nil {
 			return nil, setupError{409, err.Error()}
 		}
 	}
 	result := map[string]string{"path": target}
-	if err = installLinks(root, target, choice.Desktop, choice.Menu); err != nil {
+	if err = installLinks(source, target, choice.Desktop, choice.Menu); err != nil {
 		result["warning"] = err.Error()
 	}
 	return result, nil
+}
+
+func copyIdleInstallation(ctx context.Context, source, target string) error {
+	release, err := reserveBuild(source)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return copyInstallation(ctx, source, target)
+}
+
+// Both frontends use the same decision for updates and rebuilds. Recheck the
+// offered destination at submission so a newly occupied folder is never replaced.
+type buildPlacement string
+
+const (
+	buildHere     buildPlacement = "here"
+	copyThenBuild buildPlacement = "copy"
+	buildExisting buildPlacement = "existing"
+)
+
+// Caller holds a.mu. Keep the UI responsive during a multi-GB copy while
+// excluding competing actions until the caller starts the build.
+func (a *installer) reserveBuildFolder(source string, choice buildPlacement) (string, func(), error) {
+	target := source
+	if choice != "" && choice != buildHere {
+		offer := placementDestination(source)
+		if offer.Destination == "" || (choice != copyThenBuild && choice != buildExisting) || offer.Existing != (choice == buildExisting) {
+			return "", nil, errors.New("De gekozen programmamap is niet meer beschikbaar. Controleer de installatiemap opnieuw.")
+		}
+		target = offer.Destination
+		if choice == copyThenBuild {
+			a.picking = true
+			a.mu.Unlock()
+			err := copyIdleInstallation(context.Background(), source, target)
+			a.mu.Lock()
+			a.picking = false
+			if err != nil {
+				return "", nil, err
+			}
+		}
+		var err error
+		target, err = selectedRoot(target)
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	release, err := reserveBuild(target)
+	return target, release, err
+}
+
+func (state setupState) linkSource(target string) string {
+	if state.Status == "done" && state.copiedFrom != "" && strings.EqualFold(target, state.Target) {
+		return state.copiedFrom
+	}
+	return target
 }
 
 // Inspect typical ZIP extraction names, including the double folder produced by

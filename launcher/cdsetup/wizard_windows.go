@@ -515,7 +515,8 @@ func (v *winWizard) managePlacement(path string, automatic bool) {
 	v.placementOffered[strings.ToLower(path)] = true
 	previous := v.message
 	v.async(func() func() {
-		plan, err := inspectPlacement(path)
+		state := v.installer.snapshotState()
+		plan, err := inspectPlacement(path, state.linkSource(path), !automatic || !(state.Update || state.folderDecided))
 		playable := regularFile(hostPath(path))
 		return func() {
 			v.message = previous
@@ -573,6 +574,54 @@ func (v *winWizard) managePlacement(path string, automatic bool) {
 			})
 		}
 	})
+}
+
+// A location check only enables the action. Ask where to build once the user
+// starts it, and keep cancellation separate from choosing the current folder.
+func (v *winWizard) chooseBuildFolder(path string) (buildPlacement, bool) {
+	offer := placementDestination(path)
+	if offer.Destination == "" {
+		return buildHere, true
+	}
+	question := v.tr("Copy the installation to this folder and build there? Your current folder will be kept.",
+		"De installatie eerst naar deze map kopiëren en daar bouwen? Je huidige map blijft bewaard.")
+	choice := copyThenBuild
+	if offer.Existing {
+		choice = buildExisting
+		question = v.tr("Update the installation already in this folder?", "De bestaande installatie in deze map bijwerken?")
+	}
+	question += "\n\n" + offer.Destination + "\n\n" + v.tr("No builds in the current folder:", "Met Nee bouw je in de huidige map:") + "\n" + path
+	v.pickingMedia = true
+	answer := v.alert(question, 0x123) // Yes / No / Cancel
+	v.pickingMedia = false
+	switch answer {
+	case 6:
+		return choice, true
+	case 7:
+		return buildHere, true
+	default:
+		return "", false
+	}
+}
+
+func (v *winWizard) startBuild(choice buildPlacement, run func() error) {
+	v.async(func() func() {
+		err := run()
+		state := v.installer.snapshotState()
+		return func() {
+			if err != nil {
+				v.message = err.Error()
+				return
+			}
+			if state.Update && !strings.EqualFold(v.target(), state.Target) {
+				v.selectUpdateFolder(state.Target)
+			}
+			v.message = ""
+		}
+	})
+	if choice == copyThenBuild {
+		v.message = v.tr("Copying installation to the programs folder…", "Installatie naar de programmamap kopiëren…")
+	}
 }
 
 func (v *winWizard) command(id uintptr) {
@@ -677,14 +726,26 @@ func (v *winWizard) command(id uintptr) {
 			}
 			q := v.displayOptions(path, false)
 			q.hdRequest = opts
-			v.perform(func() error {
+			choice, proceed := v.chooseBuildFolder(path)
+			if !proceed {
+				return
+			}
+			q.Placement = choice
+			v.startBuild(choice, func() error {
 				_, _, err := v.installer.update(q, "api/update")
 				return err
-			}, "")
+			})
 		} else {
 			q := installRequest{Discs: [2]string{strings.TrimSpace(ctrl[alliedPath].text()), strings.TrimSpace(ctrl[sovietPath].text())},
 				Reuse: v.installer.snapshotState().SourcesAvailable, UseSnapshot: v.captured, Patch: strings.TrimSpace(ctrl[patchPath].text()), hdRequest: opts}
-			v.perform(func() error { return v.installer.install(q) }, "")
+			if q.Reuse {
+				choice, proceed := v.chooseBuildFolder(path)
+				if !proceed {
+					return
+				}
+				q.Placement = choice
+			}
+			v.startBuild(q.Placement, func() error { return v.installer.install(q) })
 		}
 	}
 	v.refresh()
@@ -729,7 +790,7 @@ func (v *winWizard) refresh() {
 	if v.updating {
 		playable = hasTarget && v.verified.playable
 	}
-	matches := state.Update == v.updating && (state.Target == "" || state.Target == v.target())
+	matches := state.Update == v.updating && (state.Target == "" || state.Target == v.target() || v.updating && strings.EqualFold(state.Target, v.locationInput))
 	intro := v.tr("Choose both original English Red Alert 2 CDs or disc images.", "Kies beide originele Engelstalige cd’s of cd-images van Red Alert 2.")
 	heading := v.tr("Install Recomp", "Recomp installeren")
 	primary := v.tr("Install", "Installeren")

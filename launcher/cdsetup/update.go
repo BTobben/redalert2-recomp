@@ -253,7 +253,9 @@ type updateRequest struct {
 	Path, Resolution, Scale, Window string
 	Supersampling                   string
 	hdRequest
-	External bool
+	External      bool
+	Placement     buildPlacement
+	ShortcutsOnly bool
 }
 
 func validateDisplayOptions(q updateRequest) error {
@@ -397,23 +399,34 @@ func (a *installer) update(q updateRequest, action string) (any, int, error) {
 		if actual, err := filepath.EvalSymlinks(filepath.Join(root, "game")); err == nil && actual != filepath.Join(root, "game") {
 			result["linkedGame"] = actual
 		}
-		options, placementErr := inspectPlacement(root)
+		options, placementErr := inspectPlacement(root, a.state.linkSource(root), true)
 		if placementErr != nil {
 			result["placementError"] = placementErr.Error()
 		}
 		if options != nil {
 			result["placement"] = options
+			if q.ShortcutsOnly {
+				shortcuts := options
+				if options.Destination != "" {
+					shortcuts, placementErr = inspectPlacement(root, a.state.linkSource(root), false)
+				}
+				if placementErr != nil {
+					result["placementError"] = placementErr.Error()
+				} else {
+					result["shortcuts"] = shortcuts
+				}
+			}
 		}
 		if location.conflict != nil {
 			result["conflict"] = location.conflict.Error()
 		}
 		return result, http.StatusOK, nil
 	}
-	release, err := reserveBuild(root)
-	if err != nil {
-		return nil, 0, setupError{409, err.Error()}
-	}
 	if action == "api/display" {
+		release, err := reserveBuild(root)
+		if err != nil {
+			return nil, 0, setupError{409, err.Error()}
+		}
 		defer release()
 		plan, err := displayChanges(root, q)
 		if err != nil {
@@ -426,23 +439,32 @@ func (a *installer) update(q updateRequest, action string) (any, int, error) {
 		return map[string]string{"backup": backup}, http.StatusOK, nil
 	}
 	if err := validateDisplayOptions(q); err != nil {
-		release()
 		return nil, 0, setupError{400, err.Error()}
 	}
 	hd, err := q.hdRequest.checked()
 	if err != nil {
-		release()
 		return nil, 0, setupError{400, err.Error()}
 	}
-	prepare := func() (string, error) {
+	source := root
+	root, release, err := a.reserveBuildFolder(source, q.Placement)
+	if err != nil {
+		return nil, 0, setupError{409, err.Error()}
+	}
+	a.beginBuild(root, nil, "", release, true, a.prepareUpdate(root), hd, &q)
+	if q.Placement == copyThenBuild {
+		a.state.copiedFrom = source
+	}
+	state := a.state
+	state.Log = append([]string(nil), state.Log...)
+	return state, http.StatusAccepted, nil
+}
+
+func (a *installer) prepareUpdate(root string) func() (string, error) {
+	return func() (string, error) {
 		plan, err := sourceChanges(a.root, root)
 		if err != nil {
 			return "", err
 		}
 		return applyChanges(root, plan)
 	}
-	a.beginBuild(root, nil, "", release, true, prepare, hd, &q)
-	state := a.state
-	state.Log = append([]string(nil), state.Log...)
-	return state, http.StatusAccepted, nil
 }

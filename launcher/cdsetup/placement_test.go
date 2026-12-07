@@ -63,3 +63,30 @@ func TestPlacementCopy(t *testing.T) {
 		t.Fatal("partial copy published")
 	}
 }
+
+// A stale dialog must never silently rebuild the selected source folder.
+func TestUpdateRejectsUnavailablePlacementBeforeBuild(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "game"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"run_lift.py", "game/game.exe", "game/.recomp-cd.json"} {
+		if err := os.WriteFile(filepath.Join(root, file), []byte("fixture"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &installer{root: root}
+	for _, choice := range []buildPlacement{copyThenBuild, buildExisting, "unknown"} {
+		_, _, err := a.update(updateRequest{Path: root, Placement: choice}, "api/update")
+		if err == nil || a.state.Status == "running" {
+			t.Fatalf("update accepted unavailable destination: %s", choice)
+		}
+		err = a.install(installRequest{Reuse: true, Placement: choice})
+		if err == nil || a.state.Status == "running" {
+			t.Fatalf("rebuild accepted unavailable destination: %s", choice)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "work")); !os.IsNotExist(err) {
+		t.Fatal("unexpected source build lock or work files", err)
+	}
+}
