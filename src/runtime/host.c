@@ -2049,6 +2049,12 @@ int main(int argc, char** argv) {
     uint32_t span = native32_map(exe_full, RA2_IMAGE_BASE);
     if (!span) { fprintf(stderr, "cannot map %s at 0x%08X\n", exe_full, RA2_IMAGE_BASE); return 1; }
     printf("  mapped %s: 0x%08X-0x%08X\n", exe, RA2_IMAGE_BASE, RA2_IMAGE_BASE + span);
+#ifdef RA2_TARGET_GAME
+    char private_registry[MAX_PATH + 20];
+    snprintf(private_registry, sizeof private_registry, "%s\\.recomp-ra2.reg", game_full);
+    if (GetFileAttributesA(private_registry) != INVALID_FILE_ATTRIBUTES)
+        native32_registry(private_registry);
+#endif
     if (native32_bind(RA2_IMAGE_BASE, shims, nshims)) return 1;
     if (!g_classic || g_audio_wasapi || g_audio_trace) redirect_dsound();
     printf("  guest exe %s\n", g_guest_exe);

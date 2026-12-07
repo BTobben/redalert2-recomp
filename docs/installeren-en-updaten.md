@@ -15,6 +15,12 @@ Windows Setup opent een eigen venster. Op Linux opent de wizard lokaal in je bro
 
 ![Hoofdmenu met Installeren en Updaten](screenshots/cdsetup/01-hoofdmenu.png)
 
+## Meer opties in het hoofdmenu
+
+- **Serienummer toewijzen** slaat jouw eigen Red Alert 2-serienummer per installatie op. Werk een oudere Recomp-build eerst bij en herstart het spel na het opslaan.
+- **Cd-image koppelen** onthoudt een ISO-, MDF- of MDS-pad per disc en vult de keuze op de installatiepagina in. Houd bij MDS het bijbehorende MDF-bestand in dezelfde map.
+- **Verwijderen** sluit aan op de mapinstallatie. Kies en bevestig de Recomp-map. Setup verplaatst die met je saves, instellingen en mods naar een herstelmap ernaast. De wizard toont het herstelpad.
+
 ## Nieuwe installatie
 
 1. Kies **Installeren**. Selecteer de **Allied-cd** bij CD 1 en de **Soviet-cd** bij CD 2. Gebruik **Allied-cd inlezen voor één cd-station** op Windows of **Eén cd-station?** op Linux als je fysieke cd’s in dezelfde speler wilt wisselen. Bij een MDS houd je het bijbehorende MDF-bestand in dezelfde map.

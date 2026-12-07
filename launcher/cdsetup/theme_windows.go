@@ -79,6 +79,7 @@ type gradientVertex struct {
 type setupTheme struct {
 	dcBrush, fieldBrush, baseBrush, cardBrush uintptr
 	wordmark, numeral, buttonFont             uintptr
+	homeWordmark, homeNumeral                 uintptr
 	header                                    bitmapHeader
 	steel                                     []byte
 }
@@ -94,8 +95,12 @@ func useHighContrast() bool {
 }
 
 func createWizardFont(dpi, points int, weight uintptr, face string) uintptr {
+	return createSetupFont(dpi, points, weight, 0, face)
+}
+
+func createSetupFont(dpi, points int, weight, italic uintptr, face string) uintptr {
 	font, _, _ := gdi32.NewProc("CreateFontW").Call(
-		uintptr(-points*dpi/72), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 0, 0, uintptr(unsafe.Pointer(wide(face))))
+		uintptr(-points*dpi/72), 0, 0, 0, weight, italic, 0, 0, 1, 0, 0, 0, 0, uintptr(unsafe.Pointer(wide(face))))
 	return font
 }
 
@@ -110,9 +115,11 @@ func newSetupTheme(dpi int) *setupTheme {
 	card, _, _ := newBrush.Call(uintptr(setupCard))
 	theme := &setupTheme{
 		dcBrush: dcBrush, fieldBrush: field, baseBrush: base, cardBrush: card,
-		wordmark:   createWizardFont(dpi, 25, 800, "Segoe UI"),
-		numeral:    createWizardFont(dpi, 59, 900, "Segoe UI"),
-		buttonFont: createWizardFont(dpi, 9, 650, "Segoe UI"),
+		wordmark:     createWizardFont(dpi, 25, 800, "Segoe UI"),
+		numeral:      createWizardFont(dpi, 59, 900, "Segoe UI"),
+		buttonFont:   createWizardFont(dpi, 9, 650, "Segoe UI"),
+		homeWordmark: createSetupFont(dpi, 41, 900, 1, "Segoe UI"),
+		homeNumeral:  createSetupFont(dpi, 78, 900, 1, "Segoe UI"),
 	}
 	if dcBrush == 0 || field == 0 || base == 0 || card == 0 {
 		theme.close()
@@ -136,7 +143,7 @@ func newSetupTheme(dpi int) *setupTheme {
 
 func (t *setupTheme) close() {
 	deleteObject := gdi32.NewProc("DeleteObject")
-	for _, handle := range []uintptr{t.fieldBrush, t.baseBrush, t.cardBrush, t.wordmark, t.numeral, t.buttonFont} {
+	for _, handle := range []uintptr{t.fieldBrush, t.baseBrush, t.cardBrush, t.wordmark, t.numeral, t.buttonFont, t.homeWordmark, t.homeNumeral} {
 		if handle != 0 {
 			deleteObject.Call(handle)
 		}
@@ -195,12 +202,25 @@ func (v *winWizard) paintSetup(hwnd uintptr) {
 	t := v.theme
 	t.fill(dc, area, setupBase)
 	hero := int32(v.px(v.heroWidth))
-	if hero != 0 {
+	if v.page == 0 {
+		top := int32(v.px(49))
+		v.paintSteel(dc, winRect{0, top, hero, area.bottom})
+		panel := winRect{hero, top, area.right, area.bottom}
+		shade(dc, panel, rgb(61, 54, 51), setupBase)
+		for y := top; y < area.bottom; y += int32(v.px(5)) {
+			t.fill(dc, winRect{hero, y, area.right, y + 1}, setupLine)
+		}
+		t.fill(dc, winRect{hero, top, hero + 2, area.bottom}, setupCopper)
+		v.paintMeter(dc, winRect{hero + int32(v.px(17)), top + int32(v.px(14)), area.right - int32(v.px(17)), top + int32(v.px(101))})
+	} else if hero != 0 {
 		v.paintSteel(dc, winRect{0, 0, hero, area.bottom})
 		t.fill(dc, winRect{hero - 1, 0, hero, area.bottom}, setupCopper)
 	}
-	t.fill(dc, winRect{hero, 0, area.right, int32(v.px(3))}, setupCopper)
+	t.fill(dc, winRect{0, 0, area.right, int32(v.px(3))}, setupCopper)
 	t.fill(dc, winRect{0, area.bottom - int32(v.px(4)), area.right, area.bottom}, rgb(136, 47, 36))
+	if v.page != homeInstall && v.page != homeUpdate {
+		return
+	}
 	m := int32(v.px(14))
 	for _, bounds := range [][2]int{{109, 281}, {289, 412}} {
 		card := winRect{hero + m, int32(v.px(bounds[0])), area.right - m, int32(v.px(bounds[1]))}
@@ -214,11 +234,6 @@ func (v *winWizard) paintSetup(hwnd uintptr) {
 		t.frame(dc, rect, setupLine)
 		label(dc, t.buttonFont, rect, "RED ALERT 2", setupAmber, centeredText)
 	}
-	tabX := hero + int32(v.px(25))
-	if v.updating {
-		tabX += int32(v.px(140))
-	}
-	t.fill(dc, winRect{tabX, int32(v.px(82)), tabX + int32(v.px(108)), int32(v.px(84))}, setupCopper)
 	for _, id := range []uintptr{alliedPath, sovietPath, patchPath, hdSource, logControl} {
 		ctrl := v.controls[id]
 		visible, _, _ := isWindowVisible.Call(uintptr(ctrl))
@@ -236,42 +251,70 @@ func (v *winWizard) paintSetup(hwnd uintptr) {
 func (v *winWizard) paintSteel(dc uintptr, rect winRect) {
 	t := v.theme
 	t.fill(dc, rect, rgb(41, 34, 33))
-	if len(t.steel) != 0 && rect.bottom > 0 {
+	width, height := rect.right-rect.left, rect.bottom-rect.top
+	if len(t.steel) != 0 && width > 0 && height > 0 {
 		w, h := t.header.width, -t.header.height
-		srcW, srcH := w, rect.bottom*w/rect.right
+		srcW, srcH := w, height*w/width
 		if srcH > h {
-			srcW, srcH = rect.right*h/rect.bottom, h
+			srcW, srcH = width*h/height, h
 		}
 		setStretchMode.Call(dc, 4) // HALFTONE
-		stretchDIBits.Call(dc, 0, 0, uintptr(rect.right), uintptr(rect.bottom),
+		stretchDIBits.Call(dc, uintptr(rect.left), uintptr(rect.top), uintptr(width), uintptr(height),
 			uintptr((w-srcW)/2), uintptr((h-srcH)/2), uintptr(srcW), uintptr(srcH),
 			uintptr(unsafe.Pointer(&t.steel[0])), uintptr(unsafe.Pointer(&t.header)), 0, 0x00cc0020)
 	}
 	inset := int32(v.px(12))
-	t.frame(dc, winRect{inset, inset, rect.right - inset, rect.bottom - inset}, rgb(111, 90, 72))
-	top := (rect.bottom - int32(v.px(158))) / 2
+	t.frame(dc, winRect{rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset}, rgb(111, 90, 72))
+	top := rect.top + (height-int32(v.px(158)))/2
 	plaque := winRect{inset + int32(v.px(8)), top, rect.right - inset - int32(v.px(8)), top + int32(v.px(158))}
-	t.fill(dc, plaque, rgb(15, 11, 12))
 	metal := winRect{plaque.left + 2, plaque.top + 2, plaque.right - 2, plaque.bottom - 3}
-	shade(dc, metal, rgb(61, 43, 43), rgb(32, 19, 21))
-	t.frame(dc, plaque, setupCopper)
+	if v.page != 0 {
+		t.fill(dc, plaque, rgb(15, 11, 12))
+		shade(dc, metal, rgb(61, 43, 43), rgb(32, 19, 21))
+		t.frame(dc, plaque, setupCopper)
+	}
 	word := winRect{metal.left, top + int32(v.px(16)), metal.right, top + int32(v.px(59))}
 	number := winRect{metal.left, word.bottom, metal.right, top + int32(v.px(139))}
+	wordFont, numberFont := t.wordmark, t.numeral
 	shadow := int32(v.px(2))
+	if v.page == 0 {
+		wordFont, numberFont = t.homeWordmark, t.homeNumeral
+		word.top, word.bottom = top-8, top+int32(v.px(57))
+		number.top, number.bottom = word.bottom, top+int32(v.px(156))
+		shadow = int32(v.px(4))
+	}
 	for _, text := range []struct {
 		rect  winRect
 		font  uintptr
 		name  string
 		color uint32
 	}{
-		{word, t.wordmark, "RED ALERT", setupAmber},
-		{number, t.numeral, "2", rgb(255, 104, 76)},
+		{word, wordFont, "RED ALERT", setupAmber},
+		{number, numberFont, "2", rgb(255, 104, 76)},
 	} {
 		offset := text.rect
 		offset.top, offset.bottom = offset.top+shadow, offset.bottom+shadow
 		label(dc, text.font, offset, text.name, rgb(15, 10, 10), centeredText)
 		label(dc, text.font, text.rect, text.name, text.color, centeredText)
 	}
+}
+
+func (v *winWizard) paintMeter(dc uintptr, rect winRect) {
+	t := v.theme
+	t.fill(dc, rect, rgb(28, 22, 21))
+	t.frame(dc, rect, setupCopper)
+	inset := int32(v.px(10))
+	glass := winRect{rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset}
+	shade(dc, glass, rgb(127, 51, 32), rgb(231, 173, 100))
+	t.frame(dc, glass, setupLine)
+	for x := glass.left + int32(v.px(7)); x < glass.right-3; x += int32(v.px(10)) {
+		t.fill(dc, winRect{x, glass.bottom - int32(v.px(16)), x + 1, glass.bottom - 1}, rgb(98, 56, 38))
+	}
+	x := (glass.left + glass.right) / 2
+	move := gdi32.NewProc("MoveToEx")
+	line := gdi32.NewProc("LineTo")
+	move.Call(dc, uintptr(x-int32(v.px(15))), uintptr(glass.top+int32(v.px(10))), 0)
+	line.Call(dc, uintptr(x+int32(v.px(5))), uintptr(glass.bottom-1))
 }
 
 func (t *setupTheme) colors(dc uintptr, background, foreground uint32, brush uintptr) uintptr {
@@ -302,7 +345,7 @@ func (v *winWizard) drawSetupButton(draw *winDrawItem) {
 	t, rect := v.theme, draw.rect
 	top, bottom := rgb(72, 59, 54), rgb(49, 39, 38)
 	border, text := rgb(118, 97, 82), setupText
-	if uintptr(draw.controlID) == primaryAction {
+	if id := uintptr(draw.controlID); id == primaryAction || id >= homeInstall && id <= homeExit || id == serialSave || id == uninstallApply {
 		top, bottom = rgb(158, 53, 38), rgb(78, 20, 20)
 		border, text = setupCopper, setupAmber
 	}

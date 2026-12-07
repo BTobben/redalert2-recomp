@@ -86,3 +86,7 @@ lan-frames/
 mods/yr/
 mods/ra2/
 mods-test/
+
+# Local setup preferences and game credentials
+.recomp-disc-images.json
+.recomp-ra2.reg

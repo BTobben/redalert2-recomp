@@ -274,7 +274,7 @@ pre { margin: 7px 0 0; padding: 10px; background: #181315; border: 1px solid #6d
 
 .installer[data-screen=home] {
   width: min(100%, 820px, max(600px, calc(140vh - 128px)));
-  grid-template: 40px auto / minmax(0, 74fr) minmax(152px, 26fr);
+  grid-template: 40px auto / minmax(0, 74fr) minmax(192px, 26fr);
 }
 .top-actions { display: flex; align-items: center; gap: 14px; padding-right: 10px }
 #language {
@@ -331,15 +331,15 @@ pre { margin: 7px 0 0; padding: 10px; background: #181315; border: 1px solid #6d
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 12px;
-  padding: 24px 17px;
+  gap: 8px;
+  padding: 16px 14px;
   background: repeating-linear-gradient(0deg, #fff1 0 1px, transparent 1px 5px),
     linear-gradient(90deg, #161517, #3e3836 7%, #342e2c 88%, #211e1d);
   border-left: 3px ridge #948980;
   box-shadow: inset 0 0 0 4px #211d1c;
 }
 #home-menu button {
-  min-height: 47px;
+  min-height: 41px;
   border: 3px ridge #8e817b;
   background: linear-gradient(#351013, #a52921 20%, #8d1c19 46%, #5a1112 53%, #771b17 83%, #2d1010);
   color: #ffe198;
@@ -387,8 +387,8 @@ pre { margin: 7px 0 0; padding: 10px; background: #181315; border: 1px solid #6d
   .installer[data-screen=home] { grid-template: 40px minmax(375px, 56vh) / minmax(0, 1fr) minmax(112px, 28%); }
   [data-screen=home] .art { min-height: 0; aspect-ratio: auto; }
   [data-screen=home] .art-title { left: 3%; right: 3%; font-size: clamp(1.4rem, 12cqw, 3.8rem); }
-  #home-menu { padding: 14px 8px; gap: 10px; }
-  #home-menu button { font-size: .85rem; padding: 0 3px; }
+  #home-menu { padding: 10px 8px; gap: 6px; }
+  #home-menu button { min-height: 35px; font-size: .85rem; padding: 0 3px; }
   .instrument { height: 66px; padding: 5px; }
 }
 
@@ -426,3 +426,16 @@ h1[tabindex="-1"]:focus { outline:none }
 
 #shortcut-options label { display:flex; align-items:center; gap:9px; min-height:26px }
 #shortcut-options input { height:16px; width:16px; margin:0; padding:0 }
+
+#maintenance-panel form > button { margin-top: 16px; }
+#maintenance-status { overflow-wrap: anywhere; }
+
+@media (max-height: 580px) {
+  body:has(.installer[data-screen=home]) { padding: 12px; }
+  .installer[data-screen=home] { grid-template-rows: 36px auto; }
+  [data-screen=home] .art { min-height: 0; aspect-ratio: auto; }
+  #home-menu { padding-block: 10px; gap: 5px; }
+  #home-menu button { min-height: 33px; font-size: .86rem; }
+  .instrument { height: 50px; padding: 5px; }
+  .vents { height: 12px; margin-top: 0; }
+}

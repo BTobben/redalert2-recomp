@@ -39,6 +39,7 @@ var (
 )
 
 type setupState struct {
+	Discs            [2]string `json:"discImages"`
 	copiedFrom       string
 	folderDecided    bool
 	BuildTasks       string          `json:"buildTasks,omitempty"` // Older frontends expose this task count.
@@ -149,7 +150,7 @@ func run(noBrowser bool) error {
 	defer os.RemoveAll(scratch)
 	a := &installer{root: root, scratch: scratch, stop: make(chan struct{})}
 	a.state = setupState{
-		Candidates: installCandidates(root), Preferred: preferredInstall(), Root: root, Status: "idle", Log: []string{},
+		Discs: discBindings(root), Candidates: installCandidates(root), Preferred: preferredInstall(), Root: root, Status: "idle", Log: []string{},
 		Ready: a.canPlay(), SourcesAvailable: a.sourcesAvailable(),
 	}
 	return runFrontend(a, noBrowser)
@@ -372,6 +373,8 @@ func (a *installer) api(w http.ResponseWriter, r *http.Request, path string) {
 		} else {
 			reply(w, http.StatusOK, map[string]string{"path": selection})
 		}
+	case "api/bind-disc", "api/assign-serial", "api/uninstall":
+		a.maintenanceAPI(w, r, path)
 	case "api/placement":
 		a.place(w, r)
 	case "api/location", "api/update", "api/display":
@@ -629,7 +632,7 @@ func (a *installer) install(request installRequest) error {
 // Caller holds a.mu and the target installation lock.
 func (a *installer) beginBuild(root string, discs []string, patch string, release func(), update bool, prepare func() (string, error), hd hdRequest, display *updateRequest) {
 	a.state = setupState{
-		Candidates: a.state.Candidates, Preferred: a.state.Preferred, Root: a.root, Target: root, Update: update || root != a.root, Status: "running", Caption: "Installatie voorbereiden", StartedAt: time.Now().Unix(),
+		Discs: a.state.Discs, Candidates: a.state.Candidates, Preferred: a.state.Preferred, Root: a.root, Target: root, Update: update || root != a.root, Status: "running", Caption: "Installatie voorbereiden", StartedAt: time.Now().Unix(),
 		Log: []string{}, SourcesAvailable: a.sourcesAvailable(),
 	}
 	go func() {

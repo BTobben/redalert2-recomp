@@ -115,6 +115,13 @@ func windowsLinks(source, root string, desktop, menu bool) (placementPlan, error
 	err = json.Unmarshal(out, &result)
 	return result, err
 }
+func removeInstallLinks(root string) error {
+	header := "$source=$root=" + psQuote(root) + "\n$removeLinks=$true\n"
+	cmd := exec.Command(powerShell(), "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encodePowerShell(header+linkScript))
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	return cmd.Run()
+}
+
 func installLinks(source, root string, desktop, menu bool) error {
 	if !desktop && !menu {
 		return nil

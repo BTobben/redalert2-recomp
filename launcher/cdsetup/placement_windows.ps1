@@ -18,10 +18,10 @@ function Find-GameLinks($folder, $recursive) {
                 $valid = if ($target -like '*.cmd') { Test-Path -LiteralPath $target -PathType Leaf } else {
                     $link.Arguments -match '(^|\s)--run(\s|$)' -and $link.WorkingDirectory -eq $root
                 }
-                [PSCustomObject]@{ Current = ($valid -and ($link.IconLocation -replace ',\s*0$', '') -eq $icon -and (Test-Path -LiteralPath $icon -PathType Leaf)); Link = $link }
+                [PSCustomObject]@{ File = $file.FullName; Current = ($valid -and ($link.IconLocation -replace ',\s*0$', '') -eq $icon -and (Test-Path -LiteralPath $icon -PathType Leaf)); Link = $link }
             } elseif ($source -ne $root -and ($target -eq (Join-Path $source 'Red Alert 2 (recomp).cmd') -or
                 ($target -eq (Join-Path $source 'build-game\ra2.exe') -and $link.Arguments -match '(^|\s)--run(\s|$)'))) {
-                [PSCustomObject]@{ Current = $false; Link = $link }
+                [PSCustomObject]@{ File = $file.FullName; Current = $false; Link = $link }
             }
         } catch { continue }
     }
@@ -60,6 +60,11 @@ function Ensure-GameLink($folder, $common, $recursive, $apply) {
         $link.Save()
     }
     return $false
+}
+if ($removeLinks) {
+    $own = @(Find-GameLinks $desktop $false) + @(Find-GameLinks $programs $true)
+    foreach ($entry in $own) { Remove-Item -LiteralPath $entry.File -ErrorAction Stop }
+    return
 }
 @{
     desktop = Ensure-GameLink $desktop $sharedDesktop $false $writeDesktop

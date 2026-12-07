@@ -190,7 +190,7 @@ func runWindowsWizard(a *installer) error {
 		return fmt.Errorf("SetTimer: %w", err)
 	}
 	showWindow.Call(hwnd, 1)
-	focusWindow.Call(uintptr(view.controls[modeInstall]))
+	focusWindow.Call(uintptr(view.controls[homeInstall]))
 	get := user32.NewProc("GetMessageW")
 	dialog := user32.NewProc("IsDialogMessageW")
 	translate := user32.NewProc("TranslateMessage")
@@ -234,9 +234,11 @@ func (v *winWizard) windowProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		if theme := v.theme; theme != nil {
 			id, _, _ := user32.NewProc("GetDlgCtrlID").Call(lParam)
 			switch {
+			case id == statusControl && v.page == 0:
+				return theme.colors(wParam, setupBase, setupAmber, theme.baseBrush)
 			case id == logControl || id == alliedPath || id == sovietPath || id == patchPath || id == hdSource || id == location:
 				return theme.colors(wParam, setupField, setupMuted, theme.fieldBrush)
-			case id >= alliedLabel && id <= hdOpen:
+			case id >= alliedLabel && id <= hdOpen && (v.page == homeInstall || v.page == homeUpdate):
 				return theme.colors(wParam, setupCard, setupText, theme.cardBrush)
 			case id == introControl || id == logLabel:
 				return theme.colors(wParam, setupBase, setupMuted, theme.baseBrush)

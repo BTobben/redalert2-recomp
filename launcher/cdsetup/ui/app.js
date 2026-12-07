@@ -95,6 +95,11 @@ const english = new Map(Object.entries({
   "Setup kopieert de installatie eerst naar de programmamap. Je huidige map blijft bewaard.": "Setup will first copy the installation to the programs folder. Your current folder will be kept.",
   "In deze programmamap staat al een installatie die je kunt bijwerken.": "Setup can update the installation already in this programs folder.",
   "Installatie naar de programmamap kopiëren…": "Copying installation to the programs folder…",
+  "Serienummer lokaal opgeslagen. Start de bijgewerkte game om het te gebruiken.": "Serial saved locally. Start the updated game to use it.",
+  "Deze Recomp-installatie volledig naar een herstelmap verplaatsen?": "Move this entire Recomp installation to a recovery folder?",
+  "Installatie verplaatst naar": "Installation moved to",
+  "Een snelkoppeling kon niet worden verwijderd.": "A shortcut could not be removed.",
+  "Vul je eigen numerieke Red Alert 2-serienummer in.": "Enter your own numeric Red Alert 2 serial key.",
   "Je werkt nu in de programmamap.": "You are now using the programs folder.",
   "Installatiemap controleren…": "Checking the installation folder…",
   "Map controleren…": "Checking folder…",
@@ -208,6 +213,8 @@ function notify(message) {
 const shell = document.querySelector(".installer");
 let screen = "home";
 
+const maintenanceTitles = {serial: "Serienummer toewijzen", media: "Cd-image koppelen", uninstall: "Verwijderen"};
+
 function openScreen(name) {
   screen = name;
   shell.dataset.screen = name;
@@ -215,9 +222,16 @@ function openScreen(name) {
   byId("panel").hidden = name !== "install";
   byId("update-panel").hidden = name !== "update";
   byId("back").hidden = name === "home";
+  byId("maintenance-panel").hidden = !maintenanceTitles[name];
+  for (const action of Object.keys(maintenanceTitles)) byId(action + "-form").hidden = name !== action;
+  if (maintenanceTitles[name]) {
+    setLabel(byId("maintenance-heading"), maintenanceTitles[name]);
+    byId("maintenance-status").hidden = true;
+  }
+  byId("serial-key").value = "";
   byId("menu-error").hidden = true;
   synchronize();
-  const focus = name === "home" ? "open-install" : name === "install" ? "heading" : "update-heading";
+  const focus = ({home: "open-install", install: "heading", update: "update-heading"})[name] || "maintenance-heading";
   byId(focus).focus();
 }
 
@@ -238,6 +252,90 @@ byId("open-update").addEventListener("click", async () => {
   }
 });
 byId("back").addEventListener("click", () => openScreen("home"));
+
+function setDiscBindings(paths) {
+  [byId("bind-allied").value, byId("bind-soviet").value] = paths;
+}
+
+for (const name of Object.keys(maintenanceTitles)) {
+  byId("open-" + name).addEventListener("click", async () => {
+    openScreen(name);
+    if (!current.root) await refresh();
+    if (screen !== name) return;
+    if (name === "media") setDiscBindings(current.discImages || ["", ""]);
+    else byId(name + "-folder").value = current.preferred || ((current.candidates?.length === 1) ? current.candidates[0] : "") || (current.ready ? current.root : "");
+  });
+}
+
+async function maintenance(action) {
+  if (busy) return;
+  busy = true;
+  const status = byId("maintenance-status");
+  status.hidden = true;
+  synchronize();
+  try {
+    const message = await action();
+    if (message) {
+      status.textContent = message;
+      status.hidden = false;
+    }
+  } catch (error) {
+    setLabel(status, error.message);
+    status.hidden = false;
+  } finally {
+    busy = false;
+    synchronize();
+  }
+}
+
+for (const button of document.querySelectorAll("[data-maintenance-picker]")) {
+  button.addEventListener("click", () => maintenance(async () => {
+    const selection = await request("pick?kind=installation&lang=" + languageMenu.value);
+    if (selection) byId(button.dataset.maintenancePicker).value = selection.path;
+  }));
+}
+
+async function bindDisc(slot, path) {
+  const paths = await request("bind-disc", {slot, path});
+  current.discImages = paths;
+  snapshot = false;
+  [allied.value, soviet.value] = paths;
+  setDiscBindings(paths);
+}
+
+for (const button of document.querySelectorAll("[data-bind-slot]")) {
+  button.addEventListener("click", () => maintenance(async () => {
+    const selection = await request("pick?kind=image&lang=" + languageMenu.value);
+    if (selection) await bindDisc(Number(button.dataset.bindSlot), selection.path);
+  }));
+}
+byId("clear-bindings").addEventListener("click", () => maintenance(() => bindDisc(-1, "")));
+
+byId("serial-form").addEventListener("submit", event => {
+  event.preventDefault();
+  maintenance(async () => {
+    const field = byId("serial-key");
+    const payload = {path: byId("serial-folder").value.trim(), serial: field.value};
+    field.value = "";
+    await request("assign-serial", payload);
+    return translated("Serienummer lokaal opgeslagen. Start de bijgewerkte game om het te gebruiken.");
+  });
+});
+
+byId("uninstall-form").addEventListener("submit", event => {
+  event.preventDefault();
+  maintenance(async () => {
+    const path = byId("uninstall-folder").value.trim();
+    const location = await request("location", {path});
+    if (!window.confirm(translated("Deze Recomp-installatie volledig naar een herstelmap verplaatsen?") + "\n\n" + location.path)) return;
+    const result = await request("uninstall", {path: location.path, confirmed: true});
+    byId("uninstall-folder").value = "";
+    clearLocation();
+    locationField.value = "";
+    await refresh();
+    return translated("Installatie verplaatst naar") + " " + result.backup + (result.warning ? " · " + translated(result.warning) : "");
+  });
+});
 
 byId("candidates").addEventListener("change", event => {
   if (!event.target.value) return;
@@ -504,6 +602,8 @@ function synchronize() {
   install.hidden = running || ready;
   install.disabled = block || (!disksEntered && !current.sourcesAvailable);
   exit.disabled = block;
+  document.querySelectorAll("#home-menu button, #maintenance-panel button, #maintenance-panel input")
+    .forEach(control => control.disabled = block);
   for (const id of ["placement-open","placement-cancel","placement-accept","shortcut-options"]) byId(id).disabled = block;
   byId("back").disabled = block;
   byId("change-location").disabled = block;
@@ -591,6 +691,7 @@ function renderVisualPreviews(state) {
 }
 
 function render(next) {
+  if (!current.root && next.discImages) [allied.value, soviet.value] = next.discImages;
   current = next;
   const jobScreen = next.update ? "update" : "install";
   if (next.status === "running" && screen !== jobScreen) openScreen(jobScreen);

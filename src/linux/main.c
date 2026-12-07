@@ -673,6 +673,26 @@ static void *run_guest(void *unused) {
 }
 #endif
 
+#ifdef RA2_TARGET_GAME
+static void load_recomp_serial(void) {
+    FILE *file = fopen(".recomp-ra2.reg", "r");
+    if (!file) return;
+    char line[256];
+    const char prefix[] = "\"Serial\"=\"";
+    while (fgets(line, sizeof line, file)) {
+        if (strncmp(line, prefix, sizeof prefix - 1) != 0) continue;
+        char *serial = line + sizeof prefix - 1;
+        size_t digits = strspn(serial, "0123456789");
+        if (digits >= 10 && digits <= 32 && serial[digits] == '"') {
+            serial[digits] = 0;
+            hle_reg_set_string(0x80000002u, "Software\\Westwood\\Red Alert 2", "Serial", serial);
+            break;
+        }
+    }
+    fclose(file);
+}
+#endif
+
 int main(int argc, char **argv) {
     const char *game = "game";
     int run = 0;
@@ -828,6 +848,9 @@ int main(int argc, char **argv) {
     }
     hdart_open();
     if (chdir(game_full) != 0) { fprintf(stderr, "cannot enter %s\n", game_full); return 1; }
+#ifdef RA2_TARGET_GAME
+    load_recomp_serial();
+#endif
     {   /* ra2.ini, then the command line */
         char scale[32] = "sharp";
         int bars = 1, full = !g_headless;

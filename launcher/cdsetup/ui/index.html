@@ -31,9 +31,50 @@
       <div class="vents" aria-hidden="true"></div>
       <button id="open-install" type="button" data-en="Install">Installeren</button>
       <button id="open-update" type="button" data-en="Update">Updaten</button>
-      <button id="exit" type="button">Exit</button>
+      <button id="open-serial" type="button" data-en="Assign serial key">Serienummer toewijzen</button>
+      <button id="open-media" type="button" data-en="Bind CD image">Cd-image koppelen</button>
+      <button id="open-uninstall" type="button" data-en="Uninstall">Verwijderen</button>
+      <button id="exit" type="button" data-en="Exit">Afsluiten</button>
       <p id="menu-error" role="alert" hidden></p>
     </nav>
+
+    <section class="panel" id="maintenance-panel" hidden>
+      <h1 id="maintenance-heading" tabindex="-1"></h1>
+      <form id="serial-form" hidden>
+        <label for="serial-folder" data-en="Recomp installation folder">Recomp-installatiemap</label>
+        <div class="location-field">
+          <input id="serial-folder" required spellcheck="false">
+          <button type="button" data-maintenance-picker="serial-folder" data-en="Browse">Map kiezen</button>
+        </div>
+        <label for="serial-key" data-en="Your Red Alert 2 serial key">Je eigen Red Alert 2-serienummer</label>
+        <input id="serial-key" type="password" maxlength="64" autocomplete="off" required>
+        <button class="primary" data-en="Save serial key">Serienummer opslaan</button>
+      </form>
+      <form id="media-form" hidden>
+        <p data-en="Remember the original Allied and Soviet images for the Install page.">Onthoud de originele Allied- en Soviet-images voor de installatie.</p>
+        <label for="bind-allied" data-en="Allied image">Allied-image</label>
+        <div class="location-field">
+          <input id="bind-allied" spellcheck="false" readonly>
+          <button type="button" data-bind-slot="0" data-en="Choose image">Image kiezen</button>
+        </div>
+        <label for="bind-soviet" data-en="Soviet image">Soviet-image</label>
+        <div class="location-field">
+          <input id="bind-soviet" spellcheck="false" readonly>
+          <button type="button" data-bind-slot="1" data-en="Choose image">Image kiezen</button>
+        </div>
+        <button id="clear-bindings" type="button" data-en="Clear bindings">Koppelingen wissen</button>
+      </form>
+      <form id="uninstall-form" hidden>
+        <p data-en="Close the game. Setup moves the entire Recomp installation, including saves and mods, to a recovery folder beside it.">Sluit het spel. Setup verplaatst de hele Recomp-installatie, inclusief saves en mods, naar een herstelmap ernaast.</p>
+        <label for="uninstall-folder" data-en="Recomp installation folder">Recomp-installatiemap</label>
+        <div class="location-field">
+          <input id="uninstall-folder" required spellcheck="false">
+          <button type="button" data-maintenance-picker="uninstall-folder" data-en="Browse">Map kiezen</button>
+        </div>
+        <button class="primary" data-en="Move to recovery folder">Naar herstelmap verplaatsen</button>
+      </form>
+      <p id="maintenance-status" role="status" hidden></p>
+    </section>
 
     <section class="panel" id="update-panel" hidden>
       <div class="eyebrow"><span></span> <span data-en="RECOMP UPDATE">RECOMP-UPDATE</span></div>

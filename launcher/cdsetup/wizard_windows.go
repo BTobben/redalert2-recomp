@@ -61,6 +61,21 @@ const (
 	logControl
 	fullLog
 	logLabel
+	homeInstall
+	homeUpdate
+	homeSerial
+	homeMedia
+	homeUninstall
+	homeExit
+	homeBack
+	maintenancePath
+	maintenanceBrowse
+	serialField
+	serialSave
+	mediaAllied
+	mediaSoviet
+	mediaClear
+	uninstallApply
 )
 
 type winWizard struct {
@@ -81,6 +96,7 @@ type winWizard struct {
 	lastJob                             int64
 	appliedJob                          bool
 	pickingMedia                        bool
+	page                                uintptr
 	placementOffered                    map[string]bool
 }
 
@@ -140,6 +156,21 @@ var wizardControls = []controlDef{
 	{logControl, "EDIT", "", "", wsTabStop | wsVScroll | 4 | 0x40 | 0x800, wsExClientEdge},
 	{fullLog, "BUTTON", "Open setup.log", "Setup.log openen", wsTabStop, 0},
 	{logLabel, "STATIC", "Build log", "Bouwlog", 0, 0},
+	{homeInstall, "BUTTON", "Install", "Installeren", wsTabStop, 0},
+	{homeUpdate, "BUTTON", "Update", "Updaten", wsTabStop, 0},
+	{homeSerial, "BUTTON", "Assign serial key", "Serienummer toewijzen", wsTabStop, 0},
+	{homeMedia, "BUTTON", "Bind CD image", "Cd-image koppelen", wsTabStop, 0},
+	{homeUninstall, "BUTTON", "Uninstall", "Verwijderen", wsTabStop, 0},
+	{homeExit, "BUTTON", "Exit", "Afsluiten", wsTabStop, 0},
+	{homeBack, "BUTTON", "Back to main menu", "Terug naar hoofdmenu", wsTabStop, 0},
+	{maintenancePath, "EDIT", "", "", wsTabStop | 0x80, wsExClientEdge},
+	{maintenanceBrowse, "BUTTON", "Browse…", "Map kiezen…", wsTabStop, 0},
+	{serialField, "EDIT", "", "", wsTabStop | 0xa0, wsExClientEdge}, // ES_PASSWORD | ES_AUTOHSCROLL
+	{serialSave, "BUTTON", "Save serial key", "Serienummer opslaan", wsTabStop, 0},
+	{mediaAllied, "BUTTON", "Choose Allied image…", "Allied-image kiezen…", wsTabStop, 0},
+	{mediaSoviet, "BUTTON", "Choose Soviet image…", "Soviet-image kiezen…", wsTabStop, 0},
+	{mediaClear, "BUTTON", "Clear bindings", "Koppelingen wissen", wsTabStop, 0},
+	{uninstallApply, "BUTTON", "Move to recovery folder", "Naar herstelmap verplaatsen", wsTabStop, 0},
 }
 
 func (v *winWizard) px(x int) int { return (x*v.dpi + 48) / 96 }
@@ -215,6 +246,10 @@ func (v *winWizard) createControls() error {
 		}
 	}
 	v.setLocationText(preferred)
+	for i, id := range []uintptr{alliedPath, sovietPath} {
+		v.controls[id].set(state.Discs[i])
+	}
+	v.controls[serialField].send(0x00c5, 64, 0) // EM_SETLIMITTEXT
 	v.localize()
 	return nil
 }
@@ -270,6 +305,10 @@ func (v *winWizard) layout() {
 	var client winRect
 	getClientRect.Call(v.window, uintptr(unsafe.Pointer(&client)))
 	width, height := int(client.right)*96/v.dpi, int(client.bottom)*96/v.dpi
+	if v.page != homeInstall && v.page != homeUpdate {
+		v.layoutMenu(width, height)
+		return
+	}
 	v.heroWidth = 0
 	if v.theme != nil && width >= 900 {
 		v.heroWidth = min(280, width-666)
@@ -283,8 +322,7 @@ func (v *winWizard) layout() {
 	}
 	v.move(titleControl, left, 14, headingWidth, 38)
 	v.move(languageControl, right-120, 22, 120, 165)
-	v.move(modeInstall, left, 58, 124, 24)
-	v.move(modeUpdate, left+140, 58, 124, 24)
+	v.move(homeBack, left, 55, 187, 27)
 	v.move(introControl, left, 86, row, 19)
 	for i, line := range [][4]uintptr{{alliedLabel, alliedPath, alliedFolder, alliedImage}, {sovietLabel, sovietPath, sovietFolder, sovietImage}, {patchLabel, patchPath, 0, patchBrowse}} {
 		y := 119 + i*44
@@ -483,13 +521,14 @@ func (v *winWizard) locationStatus() string {
 
 func (v *winWizard) selectUpdateFolder(path string) {
 	v.updating = true
+	v.page = homeUpdate
 	v.layout()
 	v.setLocationText(path)
 	v.observeLocation(time.Now(), true)
 }
 
 func (v *winWizard) offerPlacement() {
-	if v.pending || v.pickingMedia {
+	if (v.page != homeInstall && v.page != homeUpdate) || v.pending || v.pickingMedia {
 		return
 	}
 	state := v.installer.snapshotState()
@@ -625,7 +664,7 @@ func (v *winWizard) startBuild(choice buildPlacement, run func() error) {
 }
 
 func (v *winWizard) command(id uintptr) {
-	if v.pending || v.installer.snapshotState().Status == "running" {
+	if v.pickingMedia || v.pending || v.installer.snapshotState().Status == "running" {
 		return
 	}
 	if c := v.controls[id]; c == 0 {
@@ -634,18 +673,26 @@ func (v *winWizard) command(id uintptr) {
 	ctrl := v.controls
 	path := v.target()
 	switch id {
-	case modeInstall, modeUpdate:
-		if v.updating == (id == modeUpdate) {
-			return
-		}
-		v.updating = id == modeUpdate
-		v.locationInput = ""
-		v.verified = updateLocationInfo{}
-		v.layout()
-		v.message = ""
-		if v.updating {
-			v.observeLocation(time.Now(), true)
-		}
+	case homeInstall, homeUpdate, homeSerial, homeMedia, homeUninstall:
+		v.openPage(id)
+	case homeBack:
+		v.openPage(0)
+	case homeExit:
+		destroyWindow.Call(v.window)
+		return
+	case maintenanceBrowse:
+		v.browse("installation", maintenancePath)
+	case serialSave:
+		path, key := strings.TrimSpace(ctrl[maintenancePath].text()), ctrl[serialField].text()
+		ctrl[serialField].set("")
+		v.perform(func() error { return v.installer.assignSerial(path, key) },
+			v.tr("Serial saved locally. Start the updated game to use it.", "Serienummer lokaal opgeslagen. Start de bijgewerkte game om het te gebruiken."))
+	case mediaAllied, mediaSoviet:
+		v.bindImage(id == mediaSoviet)
+	case mediaClear:
+		v.saveDiscBinding(-1, "")
+	case uninstallApply:
+		v.confirmUninstall()
 	case languageControl:
 		v.dutch = ctrl[id].send(cbGetCurSel, 0, 0) == 1
 		v.localize()
@@ -757,6 +804,9 @@ func (v *winWizard) refresh() {
 	}
 	state := v.installer.snapshotState()
 	busy := v.pending || state.Status == "running"
+	if v.refreshMenu(state, busy) {
+		return
+	}
 	v.pollLocation(time.Now(), busy)
 	if state.StartedAt != v.lastJob {
 		v.lastJob, v.appliedJob = state.StartedAt, false
@@ -768,16 +818,6 @@ func (v *winWizard) refresh() {
 		}
 	}
 	ctrl := v.controls
-	for _, id := range []uintptr{modeInstall, modeUpdate} {
-		selected := id == modeUpdate == v.updating
-		if ctrl[id].checked() != selected {
-			value := uintptr(0)
-			if selected {
-				value = 1
-			}
-			ctrl[id].send(bmSetCheck, value, 0)
-		}
-	}
 	for id := uintptr(alliedLabel); id <= copyAllied; id++ {
 		ctrl[id].visible(!v.updating)
 	}

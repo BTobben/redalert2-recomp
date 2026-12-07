@@ -54,7 +54,7 @@ func reserveBuild(root string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	handle, err := syscall.CreateFile(path, syscall.GENERIC_WRITE, 0, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	handle, err := syscall.CreateFile(path, syscall.GENERIC_WRITE, syscall.FILE_SHARE_DELETE, nil, syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if err == syscall.Errno(32) {
 		return nil, errors.New("Een ander installatievenster gebruikt deze Recomp-map.")
 	}
@@ -62,6 +62,20 @@ func reserveBuild(root string) (func(), error) {
 		return nil, err
 	}
 	return func() { _ = syscall.CloseHandle(handle) }, nil
+}
+
+func moveForUninstall(root, backup string) error {
+	// Explorer normally launches Setup with the installation as its working
+	// directory. Release that directory before asking Windows to move it.
+	if cwd, err := os.Getwd(); err == nil && (strings.EqualFold(root, cwd) || below(root, cwd)) {
+		if err = os.Chdir(filepath.Dir(root)); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(root, backup); err != nil {
+		return errors.New("Sluit het spel en andere Setup-vensters. Open Setup vanuit een andere map als Windows de installatiemap in gebruik houdt.")
+	}
+	return nil
 }
 
 func buildCommand(root, output, toolkit string, discs []string, patch string, update bool) *exec.Cmd {

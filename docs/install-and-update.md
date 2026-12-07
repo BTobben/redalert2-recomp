@@ -15,6 +15,12 @@ Windows Setup opens its own window. On Linux, keep the local setup page open in 
 
 ![Setup wizard with Install and Update](screenshots/cdsetup/en/01-main-menu.webp)
 
+## More options from the main menu
+
+- **Assign serial key** saves your own Red Alert 2 serial key for the selected installation. Update an older Recomp build first, then restart the game after saving.
+- **Bind CD image** remembers an ISO, MDF or MDS path for each disc and fills it in on the Install page. Keep MDS files next to their companion MDF.
+- **Uninstall** asks you to select and confirm the Recomp folder. Setup moves it, with saves, settings and mods, to a recovery folder beside it and displays the recovery path.
+
 ## Install from the retail CDs
 
 1. Choose **Install**. Select the **Allied disc** as CD 1 and the **Soviet disc** as CD 2. For a single physical drive, choose **Copy Allied CD for a single drive** in Windows Setup or **Advanced settings → Using one drive?** on Linux. For an MDS image, keep its companion MDF file in the same folder.

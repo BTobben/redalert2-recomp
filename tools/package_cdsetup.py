@@ -21,6 +21,7 @@ UPDATE_PATHS = (
 PCRECOMP_REVISION = "c15bbe6280b61a04baa62157c71962578f8f2827"
 INSTALLERS = {"linux": "RedAlert2-Setup-Linux", "windows": "RedAlert2-Setup.exe"}
 LOCAL_DIRS = {"game", "hd-textures", "build", "build-game", "build-linux64-game", "work"}
+LOCAL_SETUP_FILES = {".recomp-disc-images.json", ".recomp-ra2.reg"}
 LOCAL_SUFFIXES = {".exe", ".dll", ".mix", ".iso", ".mdf", ".mds", ".sav", ".cab"}
 
 
@@ -79,7 +80,7 @@ def check_resolution_presets(archive):
 def check_local_files(archive):
     for name in archive.namelist():
         path = PurePosixPath(name)
-        if path.parts[0] in LOCAL_DIRS or path.suffix.lower() in LOCAL_SUFFIXES:
+        if path.parts[0] in LOCAL_DIRS or path.suffix.lower() in LOCAL_SUFFIXES or path.name in LOCAL_SETUP_FILES:
             raise ValueError(f"Local game or build file in source archive: {name}")
         if path.parts[:3] in (("src", "recomp", "gen"), ("src", "recomp", "gen_game")):
             raise ValueError(f"Generated game code in source archive: {name}")

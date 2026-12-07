@@ -112,6 +112,9 @@ func preferredInstall() string                                   { return "" }
 
 func installCandidates(root string) []string { return nil }
 
+func moveForUninstall(root, backup string) error { return os.Rename(root, backup) }
+func removeInstallLinks(string) error            { return nil }
+
 func configureHDEngine(_ *exec.Cmd) {}
 
 func openVulkan() (func(string) uintptr, func()) {
