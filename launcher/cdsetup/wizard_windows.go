@@ -590,7 +590,7 @@ func (v *winWizard) chooseBuildFolder(path string) (buildPlacement, bool) {
 		choice = buildExisting
 		question = v.tr("Update the installation already in this folder?", "De bestaande installatie in deze map bijwerken?")
 	}
-	question += "\n\n" + offer.Destination + "\n\n" + v.tr("No builds in the current folder:", "Met Nee bouw je in de huidige map:") + "\n" + path
+	question += "\n\n" + offer.Destination + "\n\n" + v.tr("Choose No to build in the current folder:", "Met Nee bouw je in de huidige map:") + "\n" + path
 	v.pickingMedia = true
 	answer := v.alert(question, 0x123) // Yes / No / Cancel
 	v.pickingMedia = false
