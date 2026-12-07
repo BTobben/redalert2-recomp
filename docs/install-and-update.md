@@ -56,7 +56,9 @@ including modes larger than the monitor.
 
 ## Windows installation folder and shortcuts
 
-After a successful install or update, Setup offers to create or repair desktop and Start menu shortcuts. If the installation is on the desktop or in Downloads, Setup offers to copy it to your personal programs folder and switches to that copy when it is ready. Use **Folder and shortcuts** to manage these options directly without rebuilding.
+If your installation is in Downloads or on the desktop, pressing **Update** or **Build again** lets you choose where Setup builds the game. If you choose the programs folder, Setup copies your installation, including saves and settings, before building there. If an installation already exists there, you can update it in place. You can also build in the current folder or cancel.
+
+After a successful build, Setup offers to create or repair desktop and Start menu shortcuts. A first installation from CD also offers the programs folder after the build. Use **Folder and shortcuts** to manage these options later.
 
 ## Windows build recovery
 
