@@ -6,7 +6,7 @@ var updateFiles = []struct{ path, base, release string }{
 	{"build.sh", "b05a9bb5a4543f7c3a4f7296377fa7c61b469befa43fd1986d1c3f594cae3ce9", "3dc8274e896d6d35cb92841790302f4fe0406d726d8bc1de43ce5420bea3da58"},
 	{"build-macos.sh", "5d291743b3d67e4f20f1c7c6a93b39e52e54bbeff52560d1c28188507bbc2ac0", "48bca4b4cc80a3a4ec81eda02d6a18d7600806bfd63e82f92e8f7d4521fd3bcf"},
 	{"build-linux.sh", "20c73d59f72aa8c2db74f62afbe0bc90f6238144557c2303d59a75a02930277e", "b144424984bf994ffb22b3fba45d66dd89fb97106dbe9f215a4768911aa89bb1"},
-	{"tools/build_progress.py", "", "a0204f082aa998dec5de90134d80ce5e4690d6535b00b40f87aa6ea29149d81c"},
+	{"tools/build_progress.py", "", "61d28570b9ae693d26a187d2d483724ae72a41c63e2ab05de9ec9d01ff33b8b2"},
 	{"src/runtime/supersampling.h", "", "3662192d412825aa90fbb4b49d3dde48c920332b3468d5d4b7400f250c72701f"},
 	{"src/runtime/sim_clock.h", "", "c6f427d641b994238ca46f34286e49eb9fbe8c92221cc63e30cc21432a43e34c"},
 	{"src/runtime/present.h", "f94a6f6929bc3dfe1727b35d8543898be794683621df6cfe0e6b57a4dbe85edf", "0e9344a6836fe4c944c12e88c4cb0858d80e44e4e3bbc2476597ca98b059c365"},
@@ -44,6 +44,7 @@ const firstCDSetupHash = "e65819cfd6f9b2ea0e1e3f4457add18ac68135d6460e4a908203c5
 
 // Byte-identical known releases can be upgraded without accepting local edits.
 var previousSources = map[string][]string{
+	"tools/build_progress.py":       {"a0204f082aa998dec5de90134d80ce5e4690d6535b00b40f87aa6ea29149d81c"},
 	"build.cmd":                     {"e43eaf62da1181e09e132d54d0b0c33ba66e754118de5ce1422196f5c6fa3012"},
 	"tools/windows_build.py":        {"94be608c353c050d045ac5d22e57dc348e0e191146cae2c218e2bf7d3b340321", "1af472d71a1097676c7c065ca046382b8c0db63541aabd89fb1e0c3d5af8f885"},
 	"src/runtime/present.h":         {"8865dbc743aa2afa957918b0639bfff737d0ff61da2864c933ccf5154854078e"},

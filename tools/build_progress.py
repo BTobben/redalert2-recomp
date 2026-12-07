@@ -7,6 +7,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 STATUS = re.compile(r"^Build \[(\d+)/(\d+)\] (.+)$")
@@ -45,18 +46,30 @@ def read_timings(directory):
     return durations
 
 
-def remaining_time(pending, timings, jobs):
+def remaining_time(pending, timings, observed, jobs):
     if not pending:
         return None
     groups = collections.defaultdict(list)
     for name, duration in timings.items():
         groups[family(name)].append(duration)
     estimates = {kind: statistics.median(values) for kind, values in groups.items() if len(values) >= 2}
+    # Recent builds may have been served from a compiler cache or run under
+    # a different system load. Compare like tasks on this run to those samples.
+    samples, ratios = collections.defaultdict(list), collections.defaultdict(list)
+    for name, duration in observed.items():
+        kind = family(name)
+        samples[kind].append(duration)
+        if name in timings:
+            ratios[kind].append(duration / timings[name])
+    for kind, values in samples.items():
+        if len(values) >= 2:
+            estimates[kind] = statistics.median(values)
+    factors = {kind: statistics.median(values) for kind, values in ratios.items() if len(values) >= 2}
     compile_times, links = [], []
     missing_link = False
     for name in pending:
         kind = family(name)
-        duration = timings.get(name, estimates.get(kind))
+        duration = timings[name] * factors.get(kind, 1) if name in timings else estimates.get(kind)
         if duration is None:
             if kind == "link":
                 # A first-time link can dominate a nearly finished build.
@@ -76,20 +89,42 @@ def main(args):
         os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") or min(4, os.cpu_count() or 1))
     jobs = max(1, jobs)
     command = ["cmake", "--build", str(directory), "--parallel", str(jobs)]
+    if not (directory / "build.ninja").is_file():
+        return subprocess.call(command)
+    # CMake's CONFIGURE_DEPENDS creates an always-dirty glob check. A dry
+    # run against build.ninja counts only that check and regeneration. Refresh
+    # the real manifest first, then plan and compile the same refreshed graph.
+    refreshed = subprocess.run(command + ["--target", "build.ninja"],
+                               env=dict(os.environ, NINJA_STATUS="Configure: "))
+    if refreshed.returncode:
+        return refreshed.returncode
+    with tempfile.TemporaryDirectory(prefix="recomp-progress-") as tmp:
+        manifest = Path(tmp) / "progress.ninja"
+        manifest.write_text("include build.ninja\n", encoding="ascii")
+        return run_build(command + ["--", "-f", str(manifest.resolve())], directory, jobs)
+
+
+def run_build(command, directory, jobs):
     env = dict(os.environ, NINJA_STATUS="Build [%f/%t] ")
-    plan = subprocess.run(command + ["--", "-n"], env=env, capture_output=True, text=True, errors="replace")
+    plan = subprocess.run(command + ["-n"], env=env, capture_output=True, text=True, errors="replace")
     matches = [STATUS.match(line) for line in plan.stdout.splitlines()]
     tasks = [target(m[3]) for m in matches if m]
     known_plan = plan.returncode == 0 and bool(tasks) and all(tasks) and len(set(tasks)) == len(tasks)
     pending = dict.fromkeys(tasks)
+    history = read_timings(directory)
+    completed = set()
     print(f"Compiling with {jobs} parallel job(s).", flush=True)
 
     started = time.monotonic()
 
     def report(done, total):
-        eta = remaining_time(pending, read_timings(directory), jobs) if known_plan else None
+        eta = None
+        if known_plan:
+            latest = read_timings(directory) if completed else {}
+            observed = {name: latest[name] for name in completed if name in latest}
+            eta = remaining_time(pending, history, observed, jobs)
         elapsed = time.monotonic() - started
-        if eta is None and 4 <= done < total and elapsed >= 30:
+        if eta is None and 4 <= done < total and elapsed >= 30 and not known_plan:
             eta = math.ceil((total - done) * elapsed / done)
         print(f"Build progress {done}/{total} {eta or 0} {jobs}", flush=True)
 
@@ -106,6 +141,7 @@ def main(args):
                 if name not in pending or total != len(tasks):
                     known_plan = False
                 pending.pop(name, None)
+                completed.add(name)
                 report(done, total)
         return process.wait()
 
