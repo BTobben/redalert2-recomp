@@ -69,7 +69,13 @@ def remaining_time(pending, timings, observed, jobs):
     missing_link = False
     for name in pending:
         kind = family(name)
-        duration = timings[name] * factors.get(kind, 1) if name in timings else estimates.get(kind)
+        factor = factors.get(kind, 1)
+        duration = estimates.get(kind)
+        # A cache hit can take milliseconds where compilation takes minutes.
+        # Once rates diverge this far, extrapolate from this run's comparable
+        # tasks instead of amplifying differences between old cache lookups.
+        if name in timings and 0.25 <= factor <= 4:
+            duration = timings[name] * factor
         if duration is None:
             if kind == "link":
                 # A first-time link can dominate a nearly finished build.

@@ -12,6 +12,8 @@ class BuildProgressTests(unittest.TestCase):
     def test_current_compile_rate_adjusts_cached_timings(self):
         names = [f"recomp_{i:04}.c.o" for i in range(4)]
         history = dict.fromkeys(names, 1)
+        history[names[2]] = 20
+        history[names[3]] = 50
         history["ra2.exe"] = 2
         observed = {names[0]: 30, names[1]: 32}
         self.assertEqual(remaining_time(names[2:] + ["ra2.exe"], history, observed, 2), 33)
