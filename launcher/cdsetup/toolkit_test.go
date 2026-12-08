@@ -89,6 +89,34 @@ func TestMeasuredCompileProgress(t *testing.T) {
 	}
 }
 
+func TestOverdueBuildEstimateKeepsTheLastTaskCount(t *testing.T) {
+	var a installer
+	a.record("Build [5/91] Building C object recomp_0004.c.obj")
+	a.record("Build progress 5/91 120 1")
+	start := time.Now().Add(-10 * time.Minute)
+	a.state.Progress.measuredAt = start
+	if p := a.state.Progress.live(start.Add(time.Minute)); p.Seconds != 60 || p.WaitingSeconds != 0 {
+		t.Fatalf("expected countdown while the estimate is current, got %+v", p)
+	}
+	a.record("Build [5/91] Building C object recomp_0004.c.obj")
+	a.record("Build progress 5/91 120 1")
+	if p := a.snapshotState().Progress; p.Seconds != 0 || p.WaitingSeconds < 600 || p.Done != 5 {
+		t.Fatalf("repeated count restarted an expired estimate: %+v", p)
+	}
+	a.record("Build [6/91] Building C object recomp_0005.c.obj")
+	a.record("Build progress 6/91 90 1")
+	if p := a.snapshotState().Progress; p.Seconds <= 0 || p.WaitingSeconds != 0 || p.Done != 6 {
+		t.Fatalf("new progress did not resume the estimate: %+v", p)
+	}
+	a.record("Build progress 0/91 90 1")
+	a.state.Progress.measuredAt = start
+	a.record("Compiling with 1 parallel job(s).")
+	a.record("Build progress 0/91 90 1")
+	if p := a.snapshotState().Progress; p.Seconds <= 0 || p.WaitingSeconds != 0 || p.Done != 0 {
+		t.Fatalf("compiler retry with the same plan retained a stale estimate: %+v", p)
+	}
+}
+
 func TestFunctionProgressUsesOnlyCurrentStageTime(t *testing.T) {
 	var a installer
 	a.record("[4/5] Red Alert 2: lifting to C")

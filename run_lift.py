@@ -567,6 +567,24 @@ def bsurface_fast_patches(target):
              '/* BSurface pixel read, run_lift.py bsurface_fast_patches */')}
 
 
+def surface_blit_patches():
+    # RA2's shared software blit clips both rectangles in 0x00775190. Check
+    # them against the actual surfaces before acquiring either lock. A failed
+    # DSurface lock uses its normal unlock path to balance the count/COM lock.
+    return {
+        0x0077544F: (
+            '{ extern int ra2_blit_rect_fits(uint32_t, uint32_t); '
+            'if (!ra2_blit_rect_fits(ebx, esi) || !ra2_blit_rect_fits(MEM32(esp + 0x30), edi)) '
+            'goto L_00775540; }'
+        ),
+        0x004AAD82: (
+            '{ extern int ra2_dsurface_lock_fits(uint32_t, int32_t, int32_t); '
+            'if (!ra2_dsurface_lock_fits(ebx, (int32_t)MEM32(esp + 0x80), (int32_t)ebp)) { '
+            'ecx = ebx; RECOMP_ICALL(MEM32(MEM32(ebx) + 0x60)); goto L_004AADAF; } }'
+        ),
+    }
+
+
 def launcher_patches(target):
     return {va: '@replace:SET_LO8(eax, 1); RECOMP_FLAGS_OUT(); esp += 4; { RECOMP_REGS_OUT(); return; } '
                 '/* legacy launcher check 0x%08X (run_lift.py LAUNCHER_SITES) */' % va
@@ -838,6 +856,7 @@ def targets():
                                                **HD_VOXEL_PATCHES_GAME, **hd_artwork_patches(),
                                                **modern_controls_patches('game'), **queue_five_patches('game'),
                                                **grid_keys_patches('game'), **clip_line_patches('game'), **launcher_patches('game'), **bsurface_fast_patches('game'),
+                                               **surface_blit_patches(),
                                                **view_clamp_patches('game'), **shell_mode_patches(),
                                                **ui_scale_patches('game'),
                                                **battle_info_patches('game', code, cs)}),

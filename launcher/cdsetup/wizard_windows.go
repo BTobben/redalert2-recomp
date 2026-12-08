@@ -938,13 +938,15 @@ func (v *winWizard) refresh() {
 					phase = v.tr("Translating game functions", "Spelfuncties omzetten")
 				}
 				status = fmt.Sprintf("%s %d%%  ·  %d/%d", phase, progress.Percent, progress.Done, progress.Total)
-				remaining := progress.Seconds - int(time.Now().Unix()-progress.MeasuredAt)
-				if progress.Seconds > 0 && remaining > 0 {
+				if remaining := progress.Seconds; remaining > 0 {
 					if remaining < 60 {
 						status += v.tr("  ·  <1 min left", "  ·  <1 min resterend")
 					} else {
 						status += fmt.Sprintf("  ·  ~%d min %s", (remaining+30)/60, v.tr("left", "resterend"))
 					}
+				} else if progress.WaitingSeconds > 0 {
+					waited := (time.Duration(progress.WaitingSeconds) * time.Second).String()
+					status += fmt.Sprintf(v.tr("  ·  No new progress for %s", "  ·  %s zonder nieuwe voortgang"), waited)
 				} else if progress.Done < progress.Total {
 					status += v.tr("  ·  Estimating…", "  ·  Resterende tijd bepalen…")
 				}

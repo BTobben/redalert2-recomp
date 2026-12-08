@@ -31,6 +31,7 @@ endif()
 set(RA2_TARGET "gamemd" CACHE STRING "gamemd (Yuri's Revenge) or game (Red Alert 2)")
 if(RA2_TARGET STREQUAL "game")
   set(GEN_DIR src/recomp/gen_game)
+  set(GAME_RUNTIME_SOURCES src/runtime/surface_blit.c)
 else()
   set(GEN_DIR src/recomp/gen)
 endif()
@@ -67,7 +68,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND RA2_TARGET STREQUAL "game")
     include(cmake/linux-motion.cmake)
   endif()
-  add_executable(ra2 src/linux/main.c src/linux/blowfish.c src/linux/script.c src/linux/mods.c src/linux/menu.c src/runtime/hdvox.c src/runtime/hdart.c src/runtime/queuefive.c src/runtime/gridkeys.c src/runtime/bsurface.c ${HLE_SOURCES} ${GEN_SOURCES})
+  add_executable(ra2 src/linux/main.c src/linux/blowfish.c src/linux/script.c src/linux/mods.c src/linux/menu.c src/runtime/hdvox.c src/runtime/hdart.c src/runtime/queuefive.c src/runtime/gridkeys.c src/runtime/bsurface.c ${GAME_RUNTIME_SOURCES} ${HLE_SOURCES} ${GEN_SOURCES})
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(ra2 PRIVATE src/linux/texture_upload.c)
     if(RA2_TARGET STREQUAL "game")
@@ -139,6 +140,7 @@ add_executable(ra2
   src/runtime/queuefive.c
   src/runtime/gridkeys.c
   src/runtime/bsurface.c
+  ${GAME_RUNTIME_SOURCES}
   src/runtime/battleinfo.c
   ${PCRECOMP}/runtime/native32/native32.c
   ${PCRECOMP}/runtime/recomp32/image_loader.c

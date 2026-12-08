@@ -114,6 +114,7 @@ const english = new Map(Object.entries({
   "Installatie afronden": "Finishing setup",
   "Compileren": "Compiling",
   "Resterende tijd bepalen…": "Estimating time remaining…",
+  "geen nieuwe voortgang": "no new progress",
   "Snelkoppelingen bijgewerkt.": "Shortcuts updated.",
   "Dit INI-bestand heeft een niet-ondersteunde tekstcodering.": "This INI file uses an unsupported text encoding.",
   "Bestaande installatie": "Existing installation",
@@ -784,12 +785,17 @@ function render(next) {
     const task = next.progress;
     const count = task ? task.percent + "% · " + task.done + "/" + task.total : "";
     let eta = "";
-    const remaining = task?.seconds ? task.seconds - Math.max(0, Math.floor(Date.now()/1000) - task.measuredAt) : 0;
+    const remaining = task?.seconds || 0;
     if (remaining > 0) {
       const minutes = remaining < 60 ? "<1" : "~" + Math.round(remaining / 60);
       eta = " · " + minutes + (languageMenu.value === "en" ? " min left" : " min resterend");
+    } else if (task?.waitingSeconds) {
+      const waited = task.waitingSeconds;
+      const duration = Math.floor(waited / 60) + ":" + String(waited % 60).padStart(2, "0");
+      eta = " · " + duration + " " + translated("geen nieuwe voortgang");
+    } else if (task && task.done < task.total) {
+      eta = " · " + translated("Resterende tijd bepalen…");
     }
-    else if (task && task.done < task.total) eta = " · " + translated("Resterende tijd bepalen…");
     byId("count").textContent = count + eta;
     if (task) {
       progress.max = task.total;

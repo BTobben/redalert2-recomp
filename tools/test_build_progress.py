@@ -16,7 +16,16 @@ class BuildProgressTests(unittest.TestCase):
         history[names[3]] = 50
         history["ra2.exe"] = 2
         observed = {names[0]: 30, names[1]: 32}
-        self.assertEqual(remaining_time(names[2:] + ["ra2.exe"], history, observed, 2), 33)
+        self.assertEqual(remaining_time(names[2:] + ["ra2.exe"], history, observed, 2), 52)
+
+    def test_long_tasks_finish_at_different_times_on_worker_slots(self):
+        names = [f"recomp_{i:04}.c.o" for i in range(4)]
+        history = dict(zip(names + ["ra2.exe"], [40, 40, 40, 60, 30]))
+        self.assertEqual(remaining_time(names + ["ra2.exe"], history, {}, 2), 130)
+
+    def test_first_link_does_not_get_an_estimate_from_unrelated_tasks(self):
+        history = {"recomp_0000.c.o": 70, "other.dll": 2, "helper.exe": 1}
+        self.assertIsNone(remaining_time(["recomp_0000.c.o", "ra2.exe"], history, {}, 1))
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "requires CMake and Ninja")
     def test_changed_source_list_is_counted_and_an_up_to_date_build_is_empty(self):

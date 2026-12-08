@@ -1,5 +1,6 @@
 """Report Ninja tasks and estimate compile time from timings on this computer."""
 import collections
+import heapq
 import math
 import os
 from pathlib import Path
@@ -8,7 +9,6 @@ import statistics
 import subprocess
 import sys
 import tempfile
-import time
 
 STATUS = re.compile(r"^Build \[(\d+)/(\d+)\] (.+)$")
 
@@ -65,28 +65,32 @@ def remaining_time(pending, timings, observed, jobs):
         if len(values) >= 2:
             estimates[kind] = statistics.median(values)
     factors = {kind: statistics.median(values) for kind, values in ratios.items() if len(values) >= 2}
-    compile_times, links = [], []
-    missing_link = False
+    # Assign the planned compile tasks to worker slots. Dividing the sum by
+    # the job count assumes the last long tasks can share idle workers.
+    slots = [0.0] * min(jobs, len(pending))
+    link_time = 0
     for name in pending:
         kind = family(name)
         factor = factors.get(kind, 1)
-        duration = estimates.get(kind)
+        # A different library's link is a poor proxy for the final executable.
+        duration = timings.get(name) if kind == "link" else estimates.get(kind)
         # A cache hit can take milliseconds where compilation takes minutes.
-        # Once rates diverge this far, extrapolate from this run's comparable
-        # tasks instead of amplifying differences between old cache lookups.
-        if name in timings and 0.25 <= factor <= 4:
-            duration = timings[name] * factor
+        # When rates diverge sharply, use current comparable tasks instead
+        # of scaling cache timings. Keep a known long task on a slower run.
+        if name in timings:
+            if 0.25 <= factor <= 4:
+                duration = timings[name] * factor
+            elif factor > 4:
+                duration = max(timings[name], duration or 0)
         if duration is None:
-            if kind == "link":
-                # A first-time link can dominate a nearly finished build.
-                # Defer its estimate until the machine has a link measurement.
-                missing_link = True
-                continue
+            # A first-time link can dominate the build. Its time is part of
+            # the estimate even when Ninja is still compiling.
             return None
-        (links if kind == "link" else compile_times).append(duration)
-    if (missing_link and not compile_times) or (not compile_times and not links):
-        return None
-    return max(1, math.ceil(max(max(compile_times, default=0), sum(compile_times) / jobs) + sum(links)))
+        if kind == "link":
+            link_time += duration
+        else:
+            heapq.heapreplace(slots, slots[0] + duration)
+    return max(1, math.ceil(max(slots) + link_time))
 
 
 def main(args):
@@ -121,17 +125,12 @@ def run_build(command, directory, jobs):
     completed = set()
     print(f"Compiling with {jobs} parallel job(s).", flush=True)
 
-    started = time.monotonic()
-
     def report(done, total):
         eta = None
         if known_plan:
             latest = read_timings(directory) if completed else {}
             observed = {name: latest[name] for name in completed if name in latest}
             eta = remaining_time(pending, history, observed, jobs)
-        elapsed = time.monotonic() - started
-        if eta is None and 4 <= done < total and elapsed >= 30 and not known_plan:
-            eta = math.ceil((total - done) * elapsed / done)
         print(f"Build progress {done}/{total} {eta or 0} {jobs}", flush=True)
 
     if known_plan:

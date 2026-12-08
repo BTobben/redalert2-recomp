@@ -68,13 +68,14 @@ type setupState struct {
 }
 
 type phaseProgress struct {
-	MeasuredAt int64  `json:"measuredAt"`
-	Kind       string `json:"kind"`
-	Done       int    `json:"done"`
-	Total      int    `json:"total"`
-	Percent    int    `json:"percent"`
-	Seconds    int    `json:"seconds"`
-	Jobs       int    `json:"jobs"`
+	measuredAt     time.Time
+	Kind           string `json:"kind"`
+	Done           int    `json:"done"`
+	Total          int    `json:"total"`
+	Percent        int    `json:"percent"`
+	Seconds        int    `json:"seconds"`
+	WaitingSeconds int    `json:"waitingSeconds,omitempty"`
+	Jobs           int    `json:"jobs"`
 }
 
 func taskProgress(kind, done, total, seconds, jobs string) *phaseProgress {
@@ -85,7 +86,25 @@ func taskProgress(kind, done, total, seconds, jobs string) *phaseProgress {
 	}
 	eta, _ := strconv.Atoi(seconds)
 	workers, _ := strconv.Atoi(jobs)
-	return &phaseProgress{MeasuredAt: time.Now().Unix(), Kind: kind, Done: n, Total: t, Percent: 100 * n / t, Seconds: eta, Jobs: workers}
+	return &phaseProgress{measuredAt: time.Now(), Kind: kind, Done: n, Total: t, Percent: 100 * n / t, Seconds: eta, Jobs: workers}
+}
+
+// Age the prediction in the shared backend, even while Ninja has nothing to
+// print. Once the estimate is overdue, show how long the count has stood still.
+func (p phaseProgress) live(now time.Time) *phaseProgress {
+	age := max(0, int(now.Sub(p.measuredAt)/time.Second))
+	switch {
+	case p.Done == p.Total:
+		p.Seconds = 0
+	case p.Seconds > age:
+		p.Seconds -= age
+	default:
+		if p.Seconds > 0 || age >= 60 {
+			p.WaitingSeconds = age
+		}
+		p.Seconds = 0
+	}
+	return &p
 }
 
 type installer struct {
@@ -234,6 +253,9 @@ func (a *installer) snapshotState() setupState {
 	defer a.mu.Unlock()
 	state := a.state
 	state.Log = append([]string(nil), state.Log...)
+	if state.Progress != nil {
+		state.Progress = state.Progress.live(time.Now())
+	}
 	return state
 }
 
@@ -790,6 +812,9 @@ func (a *installer) record(line string) {
 	} else if strings.HasPrefix(line, "[*] split entries (") {
 		// Function discovery finishes here. Its one-off cost does not recur for each chunk.
 		a.liftStarted = time.Now()
+	} else if strings.HasPrefix(line, "Compiling with ") && strings.HasSuffix(line, " parallel job(s).") {
+		// The build wrapper emits this again before a compiler retry.
+		a.state.Progress, a.state.BuildTasks = nil, ""
 	} else if m := liftPattern.FindStringSubmatch(line); m != nil {
 		p := taskProgress("lift", m[1], m[2], "", "1")
 		if p != nil {
@@ -799,15 +824,17 @@ func (a *installer) record(line string) {
 					p.Seconds = int(seconds * float64(p.Total-p.Done) / float64(p.Done))
 				}
 			}
-			a.state.Progress = p
+			a.setProgress(p)
 		}
 	} else if m := buildPattern.FindStringSubmatch(line); m != nil {
-		done, total, _ := strings.Cut(m[1], "/")
-		a.state.BuildTasks = m[1]
-		a.state.Progress = taskProgress("compile", done, total, "", "")
+		if a.state.BuildTasks != m[1] {
+			done, total, _ := strings.Cut(m[1], "/")
+			a.state.BuildTasks = m[1]
+			a.setProgress(taskProgress("compile", done, total, "", ""))
+		}
 	} else if m := progressPattern.FindStringSubmatch(line); m != nil {
 		a.state.BuildTasks = m[1] + "/" + m[2]
-		a.state.Progress = taskProgress("compile", m[1], m[2], m[3], m[4])
+		a.setProgress(taskProgress("compile", m[1], m[2], m[3], m[4]))
 		return
 	}
 	if len(a.state.Log) == 160 {
@@ -815,6 +842,16 @@ func (a *installer) record(line string) {
 		a.state.Log = a.state.Log[:159]
 	}
 	a.state.Log = append(a.state.Log, line)
+}
+
+// Ninja can report a raw counter and then a measured estimate for the same
+// completed task. Keep the time of the counter advance across both reports.
+func (a *installer) setProgress(p *phaseProgress) {
+	previous := a.state.Progress
+	if p != nil && previous != nil && p.Kind == previous.Kind && p.Done == previous.Done && p.Total == previous.Total {
+		p.measuredAt = previous.measuredAt
+	}
+	a.state.Progress = p
 }
 
 // A browser or dialog can use stderr without writing into the setup log.
