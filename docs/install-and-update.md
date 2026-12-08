@@ -18,7 +18,7 @@ Windows Setup opens its own window. On Linux, keep the local setup page open in 
 ## More options from the main menu
 
 - **Assign serial key** saves your own Red Alert 2 serial key for the selected installation. Update an older Recomp build first, then restart the game after saving.
-- **Bind CD image** remembers an ISO, MDF or MDS path for each disc and fills it in on the Install page. Keep MDS files next to their companion MDF.
+- **Bind CD image** remembers an ISO, MDF or MDS path for each disc and fills it in on the Install page. Keep MDS files next to their companion MDF. Bindings persist when you reopen Setup from the same folder. Keep the image files at their saved paths. For an existing installation, open **Bind CD images** from **Update**. Close the game, choose **Add CD data to game**, then start the game again. Setup adds missing CD files from your images. If you move an image, select its new location in the same screen.
 - **Uninstall** asks you to select and confirm the Recomp folder. Setup moves it, with saves, settings and mods, to a recovery folder beside it and displays the recovery path.
 
 ## Install from the retail CDs

@@ -3,10 +3,13 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -58,6 +61,66 @@ func (a *installer) bindDisc(slot int, path string) ([2]string, error) {
 		a.state.Discs = paths
 	}
 	return paths, err
+}
+
+func (a *installer) addBoundMedia(path string) error {
+	root, err := selectedRoot(path)
+	if err != nil {
+		return setupError{400, err.Error()}
+	}
+	a.mu.Lock()
+	if a.closing || a.picking || a.state.Status == "running" {
+		a.mu.Unlock()
+		return setupError{409, "Wacht tot de huidige actie is afgerond."}
+	}
+	paths := discBindings(a.root)
+	if !regularFile(paths[0]) || !regularFile(paths[1]) {
+		a.mu.Unlock()
+		return setupError{400, "Kies twee bereikbare cd-images, één voor Allied en één voor Soviet."}
+	}
+	a.picking = true
+	a.mu.Unlock()
+	defer func() { a.mu.Lock(); a.picking = false; a.mu.Unlock() }()
+
+	release, err := reserveBuild(root)
+	if err != nil {
+		return setupError{409, err.Error()}
+	}
+	defer release()
+	args := []string{filepath.Join(a.root, "tools", "cd_install.py"), "--add-media",
+		"--cd1", paths[0], "--cd2", paths[1], "--output", filepath.Join(root, "game")}
+	python := []string{"python3"}
+	if runtime.GOOS == "windows" {
+		python = []string{"py", "python", "python3"}
+	}
+	for _, name := range python {
+		var options []string
+		if name == "py" {
+			options = []string{"-3"}
+		}
+		probe := exec.Command(name, append(options, "--version")...)
+		configureHDEngine(probe)
+		version, err := probe.CombinedOutput()
+		if err != nil || !strings.HasPrefix(string(version), "Python 3.") {
+			continue
+		}
+		cmd := exec.Command(name, append(options, args...)...)
+		cmd.Dir = root
+		configureHDEngine(cmd)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			details := strings.TrimSpace(string(output))
+			if i := strings.LastIndex(details, "CD setup failed: "); i >= 0 {
+				details = details[i:]
+			}
+			return fmt.Errorf("Cd-bestanden toevoegen mislukt. %s", details)
+		}
+		a.mu.Lock()
+		a.state.SourcesAvailable = a.sourcesAvailable()
+		a.state.Ready = a.canPlay()
+		a.mu.Unlock()
+		return nil
+	}
+	return errors.New("Installeer Python 3 om de cd-bestanden aan de installatie toe te voegen.")
 }
 
 // A serial belongs to this copy of the game. Keep it out of global registry,
@@ -152,6 +215,8 @@ func (a *installer) maintenanceAPI(w http.ResponseWriter, r *http.Request, actio
 	case "api/bind-disc":
 		paths, err := a.bindDisc(q.Slot, q.Path)
 		replyAction(w, 200, paths, err)
+	case "api/add-cd-media":
+		replyAction(w, 204, nil, a.addBoundMedia(q.Path))
 	case "api/assign-serial":
 		replyAction(w, 204, nil, a.assignSerial(q.Path, q.Serial))
 	case "api/uninstall":

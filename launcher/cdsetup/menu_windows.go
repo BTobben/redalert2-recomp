@@ -8,6 +8,7 @@ import (
 
 func (v *winWizard) openPage(page uintptr) {
 	v.page, v.updating = page, page == homeUpdate
+	v.mediaFromUpdate = false
 	v.message = ""
 	v.controls[serialField].set("")
 	v.layout()
@@ -17,16 +18,18 @@ func (v *winWizard) openPage(page uintptr) {
 	switch page {
 	case 0:
 		focusWindow.Call(uintptr(v.controls[homeInstall]))
-	case homeSerial, homeUninstall:
+	case homeSerial, homeUninstall, homeMedia:
 		state := v.installer.snapshotState()
 		path := state.Preferred
 		if path == "" && len(state.Candidates) == 1 {
 			path = state.Candidates[0]
 		}
 		v.controls[maintenancePath].set(path)
-		focusWindow.Call(uintptr(v.controls[maintenancePath]))
-	case homeMedia:
-		focusWindow.Call(uintptr(v.controls[mediaAllied]))
+		focus := uintptr(maintenancePath)
+		if page == homeMedia {
+			focus = mediaAllied
+		}
+		focusWindow.Call(uintptr(v.controls[focus]))
 	default:
 		focusWindow.Call(uintptr(v.controls[homeBack]))
 	}
@@ -51,10 +54,26 @@ func (v *winWizard) layoutMenu(width, height int) {
 		v.move(serialField, 25, 230, width-50, 28)
 		v.move(serialSave, 25, 273, 193, 36)
 		v.move(uninstallApply, 25, 230, 240, 36)
-		v.move(mediaAllied, 25, 182, 210, 36)
-		v.move(mediaSoviet, 243, 182, 210, 36)
-		v.move(mediaClear, 461, 182, 175, 36)
-		v.move(statusControl, 25, 338, width-50, 125)
+		const browseWidth = 210
+		for i, row := range [][3]uintptr{
+			{mediaAlliedLabel, mediaAlliedPath, mediaAllied},
+			{mediaSovietLabel, mediaSovietPath, mediaSoviet},
+		} {
+			y := 157 + 62*i
+			v.move(row[0], 25, y, width-50, 20)
+			v.move(row[1], 25, y+22, width-60-browseWidth, 30)
+			v.move(row[2], width-25-browseWidth, y+22, browseWidth, 30)
+		}
+		v.move(mediaClear, 25, 291, 175, 33)
+		if v.page == homeMedia {
+			v.move(mediaTargetLabel, 25, 345, width-50, 20)
+			v.move(maintenancePath, 25, 366, width-187, 28)
+			v.move(maintenanceBrowse, width-153, 366, 128, 28)
+			v.move(mediaApply, 25, 412, 223, 36)
+			v.move(statusControl, 25, 463, width-50, 105)
+		} else {
+			v.move(statusControl, 25, 338, width-50, 125)
+		}
 	}
 	invalidate.Call(v.window, 0, 0)
 }
@@ -66,7 +85,16 @@ func (v *winWizard) refreshMenu(state setupState, busy bool) bool {
 		visible := id == languageControl
 		switch {
 		case id == modeInstall || id == modeUpdate:
+		case id == updateMedia:
+			visible = v.updating
 		case id == homeBack:
+			back := v.tr("Back to main menu", "Terug naar hoofdmenu")
+			if v.page == homeMedia && v.mediaFromUpdate {
+				back = v.tr("Back to Update", "Terug naar Updaten")
+			}
+			if v.controls[id].text() != back {
+				v.controls[id].set(back)
+			}
 			visible = v.page != 0
 			v.controls[id].enabled(!busy)
 		case id >= homeInstall && id <= homeExit:
@@ -75,10 +103,10 @@ func (v *winWizard) refreshMenu(state setupState, busy bool) bool {
 		case id >= maintenancePath:
 			switch id {
 			case maintenancePath, maintenanceBrowse:
-				visible = v.page == homeSerial || v.page == homeUninstall
+				visible = v.page == homeSerial || v.page == homeUninstall || v.page == homeMedia
 			case serialField, serialSave:
 				visible = v.page == homeSerial
-			case mediaAllied, mediaSoviet, mediaClear:
+			case mediaAllied, mediaSoviet, mediaClear, mediaAlliedLabel, mediaAlliedPath, mediaSovietLabel, mediaSovietPath, mediaTargetLabel, mediaApply:
 				visible = v.page == homeMedia
 			case uninstallApply:
 				visible = v.page == homeUninstall
@@ -107,10 +135,15 @@ func (v *winWizard) refreshMenu(state setupState, busy bool) bool {
 		intro = v.tr("Select a Recomp installation and enter your own Red Alert 2 serial key.", "Kies een Recomp-installatie en vul je eigen Red Alert 2-serienummer in.")
 	case homeMedia:
 		title = v.tr("Bind CD image", "Cd-image koppelen")
-		intro = v.tr("Remember the Allied and Soviet images for the Install page.", "Onthoud de Allied- en Soviet-images voor de installatie.")
-		if status == "" {
-			status = "Allied: " + state.Discs[0] + "\r\nSoviet: " + state.Discs[1]
+		intro = v.tr("Setup remembers both images. To use them in an existing game, close Red Alert 2 and add the CD data below.",
+			"Setup onthoudt beide images. Sluit Red Alert 2 en voeg hieronder de cd-bestanden toe aan je bestaande installatie.")
+		for i, id := range []uintptr{mediaAlliedPath, mediaSovietPath} {
+			if v.controls[id].text() != state.Discs[i] {
+				v.controls[id].set(state.Discs[i])
+			}
 		}
+		v.controls[mediaClear].enabled(!busy && state.Discs != [2]string{})
+		v.controls[mediaApply].enabled(!busy && state.Discs[0] != "" && state.Discs[1] != "" && strings.TrimSpace(v.controls[maintenancePath].text()) != "")
 	case homeUninstall:
 		title = v.tr("Uninstall", "Verwijderen")
 		intro = v.tr("Close the game. Select the Recomp folder to move it, including saves and mods, to a recovery folder.", "Sluit het spel. Kies de Recomp-map die je met saves en mods naar een herstelmap wilt verplaatsen.")
@@ -150,9 +183,17 @@ func (v *winWizard) saveDiscBinding(slot int, path string) {
 				v.message = err.Error()
 				return
 			}
-			v.captured = false
-			for i, id := range []uintptr{alliedPath, sovietPath} {
-				v.controls[id].set(paths[i])
+			if slot != 1 {
+				v.captured = false
+				v.controls[alliedPath].set(paths[0])
+			}
+			if slot != 0 {
+				v.controls[sovietPath].set(paths[1])
+			}
+			if slot == -1 {
+				v.message = v.tr("Saved disc bindings cleared.", "Opgeslagen cd-koppelingen gewist.")
+			} else {
+				v.message = v.tr("Image path saved.", "Imagepad opgeslagen.")
 			}
 		}
 	})

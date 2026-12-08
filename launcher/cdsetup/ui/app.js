@@ -97,6 +97,12 @@ const english = new Map(Object.entries({
   "Installatie naar de programmamap kopiëren…": "Copying installation to the programs folder…",
   "Serienummer lokaal opgeslagen. Start de bijgewerkte game om het te gebruiken.": "Serial saved locally. Start the updated game to use it.",
   "Deze Recomp-installatie volledig naar een herstelmap verplaatsen?": "Move this entire Recomp installation to a recovery folder?",
+  "Cd-bestanden staan klaar. Start Red Alert 2 opnieuw.": "CD data is ready. Restart Red Alert 2 to use it.",
+  "Imagepad opgeslagen.": "Image path saved.",
+  "Cd-bestanden worden toegevoegd…": "Adding CD data…",
+  "Terug naar Updaten": "Back to Update",
+  "Kies twee bereikbare cd-images, één voor Allied en één voor Soviet.": "Choose two accessible CD images, one for Allied and one for Soviet.",
+  "Installeer Python 3 om de cd-bestanden aan de installatie toe te voegen.": "Install Python 3 to add CD data to the installation.",
   "Installatie verplaatst naar": "Installation moved to",
   "Een snelkoppeling kon niet worden verwijderd.": "A shortcut could not be removed.",
   "Vul je eigen numerieke Red Alert 2-serienummer in.": "Enter your own numeric Red Alert 2 serial key.",
@@ -179,6 +185,7 @@ function translated(message) {
     .replace(/^HD-afbeeldingen maken op de CPU /, "Upscaling images on the CPU ")
     .replace(/^HD-afbeeldingen maken /, "Upscaling images ")
     .replace(/^Versieconflict in /, "Version conflict in ").replace(/^Onvolledig installatiepakket: /, "Incomplete setup package: ").replace(/^Looptijd /, "Elapsed ")
+    .replace(/^Cd-bestanden toevoegen mislukt[.] /, "Could not add CD data. ")
     .replace(/^Red Alert 2 kon niet starten: /, "Red Alert 2 could not start: ")
     .replace(/^De Allied-cd kon niet worden gekopieerd: /, "Could not copy the Allied CD: ")
     .replace(/^Installatie afgebroken (.*)\. Bekijk het installatielog voor de laatste stap\.$/, "Installation stopped $1. See the installation log for the last step.");
@@ -212,16 +219,19 @@ function notify(message) {
 
 const shell = document.querySelector(".installer");
 let screen = "home";
+let mediaFromUpdate = false;
 
 const maintenanceTitles = {serial: "Serienummer toewijzen", media: "Cd-image koppelen", uninstall: "Verwijderen"};
 
-function openScreen(name) {
+function openScreen(name, fromUpdate = false) {
+  mediaFromUpdate = fromUpdate;
   screen = name;
   shell.dataset.screen = name;
   byId("home-menu").hidden = name !== "home";
   byId("panel").hidden = name !== "install";
   byId("update-panel").hidden = name !== "update";
   byId("back").hidden = name === "home";
+  setLabel(byId("back"), fromUpdate ? "Terug naar Updaten" : "← Terug naar hoofdmenu");
   byId("maintenance-panel").hidden = !maintenanceTitles[name];
   for (const action of Object.keys(maintenanceTitles)) byId(action + "-form").hidden = name !== action;
   if (maintenanceTitles[name]) {
@@ -251,7 +261,13 @@ byId("open-update").addEventListener("click", async () => {
     selectLocation(false);
   }
 });
-byId("back").addEventListener("click", () => openScreen("home"));
+byId("back").addEventListener("click", () => openScreen(mediaFromUpdate ? "update" : "home"));
+byId("update-media").addEventListener("click", () => {
+  if (!verified) return;
+  setDiscBindings(current.discImages || ["", ""]);
+  byId("media-folder").value = verified.path;
+  openScreen("media", true);
+});
 
 function setDiscBindings(paths) {
   [byId("bind-allied").value, byId("bind-soviet").value] = paths;
@@ -263,7 +279,8 @@ for (const name of Object.keys(maintenanceTitles)) {
     if (!current.root) await refresh();
     if (screen !== name) return;
     if (name === "media") setDiscBindings(current.discImages || ["", ""]);
-    else byId(name + "-folder").value = current.preferred || ((current.candidates?.length === 1) ? current.candidates[0] : "") || (current.ready ? current.root : "");
+    byId(name + "-folder").value = current.preferred || ((current.candidates?.length === 1) ? current.candidates[0] : "") || (current.ready ? current.root : "");
+    synchronize();
   });
 }
 
@@ -298,18 +315,37 @@ for (const button of document.querySelectorAll("[data-maintenance-picker]")) {
 async function bindDisc(slot, path) {
   const paths = await request("bind-disc", {slot, path});
   current.discImages = paths;
-  snapshot = false;
-  [allied.value, soviet.value] = paths;
+  if (slot !== 1) {
+    snapshot = false;
+    allied.value = paths[0];
+  }
+  if (slot !== 0) soviet.value = paths[1];
   setDiscBindings(paths);
 }
 
 for (const button of document.querySelectorAll("[data-bind-slot]")) {
   button.addEventListener("click", () => maintenance(async () => {
     const selection = await request("pick?kind=image&lang=" + languageMenu.value);
-    if (selection) await bindDisc(Number(button.dataset.bindSlot), selection.path);
+    if (selection) {
+      await bindDisc(Number(button.dataset.bindSlot), selection.path);
+      return translated("Imagepad opgeslagen.");
+    }
   }));
 }
 byId("clear-bindings").addEventListener("click", () => maintenance(() => bindDisc(-1, "")));
+
+byId("media-folder").addEventListener("input", synchronize);
+byId("media-form").addEventListener("submit", event => {
+  event.preventDefault();
+  maintenance(async () => {
+    const status = byId("maintenance-status");
+    status.hidden = false;
+    setLabel(status, "Cd-bestanden worden toegevoegd…");
+    await request("add-cd-media", {path: byId("media-folder").value.trim()});
+    await refresh();
+    return translated("Cd-bestanden staan klaar. Start Red Alert 2 opnieuw.");
+  });
+});
 
 byId("serial-form").addEventListener("submit", event => {
   event.preventDefault();
@@ -608,6 +644,8 @@ function synchronize() {
   byId("back").disabled = block;
   byId("change-location").disabled = block;
   byId("browse-location").disabled = block;
+  byId("update-media").disabled = block || !verified;
+  byId("apply-media").disabled = block || !current.discImages?.every(Boolean) || !byId("media-folder").value.trim();
   locationField.disabled = block;
   byId("candidates").disabled = block;
   byId("ready-display").hidden = !ready;
@@ -803,7 +841,11 @@ async function choose(button) {
   notify("");
   try {
     const result = await request("pick?kind=" + button.dataset.kind + "&lang=" + languageMenu.value);
-    if (result) byId(button.dataset.field).value = result.path;
+    if (result && button.dataset.kind === "image") {
+      await bindDisc(button.dataset.field === "allied" ? 0 : 1, result.path);
+    } else if (result) {
+      byId(button.dataset.field).value = result.path;
+    }
   } catch (error) {
     notify(error.message);
   } finally {

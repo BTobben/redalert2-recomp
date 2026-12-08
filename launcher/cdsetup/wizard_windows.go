@@ -76,6 +76,13 @@ const (
 	mediaSoviet
 	mediaClear
 	uninstallApply
+	mediaAlliedLabel
+	mediaAlliedPath
+	mediaSovietLabel
+	mediaSovietPath
+	mediaTargetLabel
+	mediaApply
+	updateMedia
 )
 
 type winWizard struct {
@@ -97,6 +104,7 @@ type winWizard struct {
 	appliedJob                          bool
 	pickingMedia                        bool
 	page                                uintptr
+	mediaFromUpdate                     bool
 	placementOffered                    map[string]bool
 }
 
@@ -171,6 +179,13 @@ var wizardControls = []controlDef{
 	{mediaSoviet, "BUTTON", "Choose Soviet image…", "Soviet-image kiezen…", wsTabStop, 0},
 	{mediaClear, "BUTTON", "Clear bindings", "Koppelingen wissen", wsTabStop, 0},
 	{uninstallApply, "BUTTON", "Move to recovery folder", "Naar herstelmap verplaatsen", wsTabStop, 0},
+	{mediaAlliedLabel, "STATIC", "Allied image", "Allied-image", 0, 0},
+	{mediaAlliedPath, "EDIT", "", "", wsTabStop | 0x880, wsExClientEdge}, // ES_READONLY | ES_AUTOHSCROLL
+	{mediaSovietLabel, "STATIC", "Soviet image", "Soviet-image", 0, 0},
+	{mediaSovietPath, "EDIT", "", "", wsTabStop | 0x880, wsExClientEdge},
+	{mediaTargetLabel, "STATIC", "Recomp installation folder", "Recomp-installatiemap", 0, 0},
+	{mediaApply, "BUTTON", "Add CD data to game", "Cd-bestanden toevoegen", wsTabStop, 0},
+	{updateMedia, "BUTTON", "Bind CD images…", "Cd-images koppelen…", wsTabStop, 0},
 }
 
 func (v *winWizard) px(x int) int { return (x*v.dpi + 48) / 96 }
@@ -351,6 +366,7 @@ func (v *winWizard) layout() {
 	v.move(capturePreset, left+191, 232, 163, 28)
 	if v.updating {
 		v.move(placementButton, left+362, 232, row-362, 28)
+		v.move(updateMedia, left, 264, 188, 23)
 	} else {
 		v.move(placementButton, right-249, 251, 249, 24)
 	}
@@ -676,7 +692,17 @@ func (v *winWizard) command(id uintptr) {
 	case homeInstall, homeUpdate, homeSerial, homeMedia, homeUninstall:
 		v.openPage(id)
 	case homeBack:
-		v.openPage(0)
+		if v.page == homeMedia && v.mediaFromUpdate {
+			v.openPage(homeUpdate)
+		} else {
+			v.openPage(0)
+		}
+	case updateMedia:
+		if path != "" {
+			v.openPage(homeMedia)
+			v.mediaFromUpdate = true
+			v.controls[maintenancePath].set(path)
+		}
 	case homeExit:
 		destroyWindow.Call(v.window)
 		return
@@ -691,6 +717,10 @@ func (v *winWizard) command(id uintptr) {
 		v.bindImage(id == mediaSoviet)
 	case mediaClear:
 		v.saveDiscBinding(-1, "")
+	case mediaApply:
+		path := strings.TrimSpace(ctrl[maintenancePath].text())
+		v.perform(func() error { return v.installer.addBoundMedia(path) },
+			v.tr("CD data is ready. Restart Red Alert 2 to use it.", "Cd-bestanden staan klaar. Start Red Alert 2 opnieuw."))
 	case uninstallApply:
 		v.confirmUninstall()
 	case languageControl:
@@ -702,11 +732,11 @@ func (v *winWizard) command(id uintptr) {
 	case alliedFolder:
 		v.browse("folder", alliedPath)
 	case alliedImage:
-		v.browse("image", alliedPath)
+		v.bindImage(false)
 	case sovietFolder:
 		v.browse("folder", sovietPath)
 	case sovietImage:
-		v.browse("image", sovietPath)
+		v.bindImage(true)
 	case patchBrowse:
 		v.browse("patch", patchPath)
 	case hdBrowse:
@@ -876,7 +906,7 @@ func (v *winWizard) refresh() {
 			allowed = playable
 		case primaryAction:
 			allowed = ok
-		case placementButton:
+		case placementButton, updateMedia:
 			allowed = hasTarget
 		case fullLog:
 			allowed = hasTarget && matches && state.StartedAt != 0 && !state.HDOnly

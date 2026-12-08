@@ -51,7 +51,7 @@
         <button class="primary" data-en="Save serial key">Serienummer opslaan</button>
       </form>
       <form id="media-form" hidden>
-        <p data-en="Remember the original Allied and Soviet images for the Install page.">Onthoud de originele Allied- en Soviet-images voor de installatie.</p>
+        <p data-en="Setup remembers both images. To use them in an existing game, close Red Alert 2 and add the CD data below.">Setup onthoudt beide images. Sluit Red Alert 2 en voeg hieronder de cd-bestanden toe aan je bestaande installatie.</p>
         <label for="bind-allied" data-en="Allied image">Allied-image</label>
         <div class="location-field">
           <input id="bind-allied" spellcheck="false" readonly>
@@ -63,6 +63,12 @@
           <button type="button" data-bind-slot="1" data-en="Choose image">Image kiezen</button>
         </div>
         <button id="clear-bindings" type="button" data-en="Clear bindings">Koppelingen wissen</button>
+        <label for="media-folder" data-en="Recomp installation folder">Recomp-installatiemap</label>
+        <div class="location-field">
+          <input id="media-folder" required spellcheck="false">
+          <button type="button" data-maintenance-picker="media-folder" data-en="Browse">Map kiezen</button>
+        </div>
+        <button class="primary" id="apply-media" data-en="Add CD data to game">Cd-bestanden toevoegen</button>
       </form>
       <form id="uninstall-form" hidden>
         <p data-en="Close the game. Setup moves the entire Recomp installation, including saves and mods, to a recovery folder beside it.">Sluit het spel. Setup verplaatst de hele Recomp-installatie, inclusief saves en mods, naar een herstelmap ernaast.</p>
@@ -95,6 +101,7 @@
       <div id="maintenance" hidden>
         <p id="patch-state" role="status"></p>
         <p id="selected-location"></p>
+        <button type="button" id="update-media" class="link" data-en="Bind CD images">Cd-images koppelen</button>
         <details id="advanced-display">
           <summary data-en="Advanced settings">Geavanceerde instellingen</summary>
           <button type="button" class="link" id="change-location" data-en="Choose another folder">Andere map kiezen</button>

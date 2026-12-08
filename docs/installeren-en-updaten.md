@@ -18,7 +18,7 @@ Windows Setup opent een eigen venster. Op Linux opent de wizard lokaal in je bro
 ## Meer opties in het hoofdmenu
 
 - **Serienummer toewijzen** slaat jouw eigen Red Alert 2-serienummer per installatie op. Werk een oudere Recomp-build eerst bij en herstart het spel na het opslaan.
-- **Cd-image koppelen** onthoudt een ISO-, MDF- of MDS-pad per disc en vult de keuze op de installatiepagina in. Houd bij MDS het bijbehorende MDF-bestand in dezelfde map.
+- **Cd-image koppelen** onthoudt een ISO-, MDF- of MDS-pad per disc en vult de keuze op de installatiepagina in. Houd bij MDS het bijbehorende MDF-bestand in dezelfde map. De koppelingen blijven bewaard als je Setup uit dezelfde map opnieuw opent. Laat de imagebestanden op hun opgeslagen locatie staan. Bij een bestaande installatie open je **Cd-images koppelen** vanuit **Updaten**. Sluit het spel, kies **Cd-bestanden toevoegen** en start het spel opnieuw. Setup voegt de ontbrekende cd-bestanden uit je eigen images toe. Een verhuisd image kun je later opnieuw aanwijzen.
 - **Verwijderen** sluit aan op de mapinstallatie. Kies en bevestig de Recomp-map. Setup verplaatst die met je saves, instellingen en mods naar een herstelmap ernaast. De wizard toont het herstelpad.
 
 ## Nieuwe installatie

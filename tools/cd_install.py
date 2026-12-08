@@ -22,8 +22,12 @@ PATCH_MIRRORS = (
 PATCH_SHA256 = '9b66734863c12f7634c44ef9a401a136d897010eed10f3aafe28d5a424e48156'
 RA2_STAMP = 0x3B1EBBED
 CD_MARKER = '.recomp-cd.json'
-REQUIRED = ('game.exe', 'language.mix', 'ra2.mix', 'maps01.mix', 'maps02.mix',
-            'movies01.mix', 'movies02.mix', 'multi.mix', 'theme.mix', 'wdt.mix')
+DISC_FILES = {
+    1: ('maps01.mix', 'movies01.mix', 'multi.mix', 'theme.mix', 'wdt.mix', 'Ra1.dsk'),
+    2: ('maps02.mix', 'movies02.mix', 'Ra2.dsk'),
+}
+REQUIRED = ('game.exe', 'language.mix', 'ra2.mix',
+            *(name for files in DISC_FILES.values() for name in files if name.endswith('.mix')))
 
 
 def find_7zip():
@@ -69,7 +73,7 @@ def image_to_iso(image, output):
     return output
 
 
-def media_directory(value, scratch, seven_zip):
+def media_directory(value, scratch, seven_zip, members=()):
     # D: alone is relative to that drive's working directory on Windows.
     if os.name == 'nt' and len(value) == 2 and value[1] == ':':
         value += '\\'
@@ -85,7 +89,7 @@ def media_directory(value, scratch, seven_zip):
     image = image_to_iso(media, scratch / 'data.iso')
     unpacked = scratch / 'disc'
     # Extract the CD assets and install folder through 7-Zip on either host.
-    subprocess.run([seven_zip, 'x', '-y', '-bso0', '-bsp0', f'-o{unpacked}', str(image)],
+    subprocess.run([seven_zip, 'x', '-y', '-ssc-', '-bso0', '-bsp0', f'-o{unpacked}', str(image), *members],
                    check=True)
     return unpacked
 
@@ -112,10 +116,8 @@ def copy_game_files(allied, soviet, output, seven_zip):
             shutil.copy2(item, output / item.name)
     subprocess.run([seven_zip, 'x', '-y', '-bso0', '-bsp0', f'-o{output}', str(cabinet)],
                    check=True)
-    for disc, files in ((allied, ('maps01.mix', 'movies01.mix', 'multi.mix', 'theme.mix',
-                                 'wdt.mix', 'Ra1.dsk')),
-                        (soviet, ('maps02.mix', 'movies02.mix', 'Ra2.dsk'))):
-        for name in files:
+    for side, disc in ((1, allied), (2, soviet)):
+        for name in DISC_FILES[side]:
             shutil.copy2(require_file(disc, name), output / name)
     for path in output.rglob('*'):
         # A mounted disc can mark even the copied executables read-only.
@@ -162,6 +164,74 @@ def get_official_patch(local_patch):
     raise ValueError('The update could not be downloaded and verified. Choose a local RA21006EN.EXE and try again.')
 
 
+def read_discs(cd1, cd2, scratch, seven_zip, members=()):
+    discs = {}
+    for index, value in enumerate((cd1, cd2), start=1):
+        print(f'Reading {value}...', flush=True)
+        disc = media_directory(value, scratch / f'disc{index}', seven_zip, members)
+        side = disc_number(disc)
+        if side in discs:
+            raise ValueError('Choose both the Allied and Soviet CDs (one of each).')
+        discs[side] = disc
+    return discs
+
+
+def write_marker(path):
+    path.write_text(json.dumps({'game': 'ra2', 'version': '1.006'}) + '\n', encoding='utf-8')
+
+
+def import_disc_data(cd1, cd2, destination):
+    # Keep the existing executable and game data. For an older Recomp build,
+    # publish the same marker as a complete CD install only after verification.
+    destination = destination.resolve(strict=True)
+    if not destination.is_dir():
+        raise ValueError('The selected Recomp installation has no game folder.')
+    for name in ('game.exe', 'language.mix', 'ra2.mix'):
+        if require_file(destination, name).stat().st_size == 0:
+            raise ValueError(f'The existing game is missing valid {name}.')
+    if executable_stamp(require_file(destination, 'game.exe')) != RA2_STAMP:
+        raise ValueError('This installation must already use the supported Red Alert 2 1.006 executable.')
+    seven_zip = find_7zip()
+    with tempfile.TemporaryDirectory(prefix='.ra2-cd-', dir=destination.parent) as temp:
+        scratch = Path(temp)
+        members = tuple(name for files in DISC_FILES.values() for name in files)
+        discs = read_discs(cd1, cd2, scratch, seven_zip, members)
+        files = {}
+        for side, names in DISC_FILES.items():
+            for name in names:
+                source = require_file(discs[side], name)
+                target = named_child(destination, name)
+                if source.stat().st_size == 0:
+                    raise ValueError(f'The selected disc has an empty {name}.')
+                if target.exists() or target.is_symlink():
+                    if target.is_symlink() or not target.is_file() or target.stat().st_size == 0:
+                        raise ValueError(f'Cannot use the existing {name}.')
+                    if name.endswith('.dsk') and target.read_bytes() != source.read_bytes():
+                        raise ValueError(f'The existing {name} differs from the selected disc.')
+                else:
+                    files[target] = source
+        marker = destination / CD_MARKER
+        if marker.is_symlink() or (marker.exists() and not marker.is_file()):
+            raise ValueError('The CD marker is linked outside the installation.')
+        created = []
+        try:
+            for target, source in files.items():
+                with target.open('xb') as output:
+                    created.append(target)
+                    with source.open('rb') as image:
+                        shutil.copyfileobj(image, output, length=1024 * 1024)
+            check_install(destination)
+            if not marker.exists():
+                staged_marker = scratch / CD_MARKER
+                write_marker(staged_marker)
+                staged_marker.rename(marker)
+        except (OSError, ValueError):
+            for target in created:
+                target.unlink(missing_ok=True)
+            raise
+    print(f'Red Alert 2 CD data ready at {destination}.', flush=True)
+
+
 def prepare(cd1, cd2, destination, local_patch):
     # Reuse completed installs and leave any pre-existing manual install alone.
     if destination.exists() or destination.is_symlink():
@@ -173,14 +243,7 @@ def prepare(cd1, cd2, destination, local_patch):
     seven_zip = find_7zip()
     with tempfile.TemporaryDirectory(prefix='.ra2-cd-', dir=destination.parent) as temp:
         scratch = Path(temp)
-        discs = {}
-        for index, value in enumerate((cd1, cd2), start=1):
-            print(f'Reading {value}...', flush=True)
-            disc = media_directory(value, scratch / f'disc{index}', seven_zip)
-            side = disc_number(disc)
-            if side in discs:
-                raise ValueError('Choose both the Allied and Soviet CDs (one of each).')
-            discs[side] = disc
+        discs = read_discs(cd1, cd2, scratch, seven_zip)
         staged = scratch / 'game'
         copy_game_files(discs[1], discs[2], staged, seven_zip)
         # RTPatch searches beside the installation for old files. Remove any
@@ -198,8 +261,7 @@ def prepare(cd1, cd2, destination, local_patch):
                 if added.is_file() and not (staged / name).exists():
                     added.rename(staged / name)
         check_install(staged)
-        (staged / CD_MARKER).write_text(json.dumps({'game': 'ra2', 'version': '1.006'}) + '\n',
-                                       encoding='utf-8')
+        write_marker(staged / CD_MARKER)
         staged.rename(destination)
     print(f'Red Alert 2 CD files prepared at {destination}.', flush=True)
 
@@ -208,13 +270,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cd1', required=True, help='first mounted disc or image')
     parser.add_argument('--cd2', required=True, help='second mounted disc or image')
+    parser.add_argument('--add-media', action='store_true', help='import media into an existing installation')
     parser.add_argument('--patch', help='local official English RA21006EN.EXE')
     parser.add_argument('--output', type=Path, required=True, help='destination game directory')
     args = parser.parse_args()
     try:
         # Keep the destination itself unresolved so an existing symlink is detected.
         destination = args.output.parent.resolve(strict=True) / args.output.name
-        prepare(args.cd1, args.cd2, destination, args.patch)
+        if args.add_media:
+            import_disc_data(args.cd1, args.cd2, destination)
+        else:
+            prepare(args.cd1, args.cd2, destination, args.patch)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'CD setup failed: {error}', file=sys.stderr)
         return 1

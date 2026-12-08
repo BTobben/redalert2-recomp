@@ -27,7 +27,7 @@ var updateFiles = []struct{ path, base, release string }{
 	{"tools/setup.ps1", "1fe8f7db3c4847cd585214f0e9f299dd2ac66b33ebfa4d5988472d4ad10755b1", "1072471ccf427a8b1e65cf3309caa0b2c65648fa13c14c35380e0b52cec4f742"},
 	{"build.cmd", "279089689b4e296633a26100ab4471da9a17086f257b1ec6ff525bd222df0b30", "de0df488f9a69e3a68bdd7013fe7db179921e70b034bb9c9e29cd9451b725bba"},
 	{"tools/windows_build.py", "", "099de195d17999848cc960d7637f77247011edbd54b3ea0b9282ea18b8c740e3"},
-	{"tools/cd_install.py", "", "94a56379404376f63c51c4cc60d3ea10e4e3e76b9d060939e1bee0d575c77ef2"},
+	{"tools/cd_install.py", "", "649aca8b08343c956fc8181472fc55fb90a4fdb5cdd2f8a76f2c0aa76a04e00c"},
 	{"tools/cd_patch.py", "", "77c71fbfef831f47a877a0810857802b0605fb1bea9bc9055c9d5333e4a3f164"},
 	{"src/linux/menu.c", "2d11c2edc6f668e51e2eadf14ca6c26335d304053a7a11d7db5f43bdb61cff2e", "c0f664b66eb8f34ba9a1ae959ac1e9d863b9e8fee3b9953b5b9e356935690f71"},
 	{"src/runtime/present.c", "17887772b78ac698fcd6fc0bafaf259f94c25e7140ba9c3de62916e7d050e94d", "9b9e1a0359184b71d8aa75e2dca361de92473a16d0ffd6b14266fcb682a093b8"},
@@ -44,6 +44,7 @@ const firstCDSetupHash = "e65819cfd6f9b2ea0e1e3f4457add18ac68135d6460e4a908203c5
 
 // Byte-identical known releases can be upgraded without accepting local edits.
 var previousSources = map[string][]string{
+	"tools/cd_install.py":           {"94a56379404376f63c51c4cc60d3ea10e4e3e76b9d060939e1bee0d575c77ef2"},
 	"tools/build_progress.py":       {"61d28570b9ae693d26a187d2d483724ae72a41c63e2ab05de9ec9d01ff33b8b2", "a0204f082aa998dec5de90134d80ce5e4690d6535b00b40f87aa6ea29149d81c"},
 	"build.cmd":                     {"e43eaf62da1181e09e132d54d0b0c33ba66e754118de5ce1422196f5c6fa3012"},
 	"tools/windows_build.py":        {"94be608c353c050d045ac5d22e57dc348e0e191146cae2c218e2bf7d3b340321", "1af472d71a1097676c7c065ca046382b8c0db63541aabd89fb1e0c3d5af8f885"},

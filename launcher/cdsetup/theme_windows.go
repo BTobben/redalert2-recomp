@@ -218,6 +218,9 @@ func (v *winWizard) paintSetup(hwnd uintptr) {
 	}
 	t.fill(dc, winRect{0, 0, area.right, int32(v.px(3))}, setupCopper)
 	t.fill(dc, winRect{0, area.bottom - int32(v.px(4)), area.right, area.bottom}, rgb(136, 47, 36))
+	if v.page == homeMedia {
+		v.frameSetupFields(dc, mediaAlliedPath, mediaSovietPath, maintenancePath)
+	}
 	if v.page != homeInstall && v.page != homeUpdate {
 		return
 	}
@@ -234,7 +237,11 @@ func (v *winWizard) paintSetup(hwnd uintptr) {
 		t.frame(dc, rect, setupLine)
 		label(dc, t.buttonFont, rect, "RED ALERT 2", setupAmber, centeredText)
 	}
-	for _, id := range []uintptr{alliedPath, sovietPath, patchPath, hdSource, logControl} {
+	v.frameSetupFields(dc, alliedPath, sovietPath, patchPath, hdSource, logControl)
+}
+
+func (v *winWizard) frameSetupFields(dc uintptr, ids ...uintptr) {
+	for _, id := range ids {
 		ctrl := v.controls[id]
 		visible, _, _ := isWindowVisible.Call(uintptr(ctrl))
 		if visible == 0 {
@@ -244,7 +251,7 @@ func (v *winWizard) paintSetup(hwnd uintptr) {
 		getWindowRect.Call(uintptr(ctrl), uintptr(unsafe.Pointer(&field)))
 		mapWindowPoints.Call(0, v.window, uintptr(unsafe.Pointer(&field)), 2)
 		field.left, field.top, field.right, field.bottom = field.left-1, field.top-1, field.right+1, field.bottom+1
-		t.frame(dc, field, setupCopper)
+		v.theme.frame(dc, field, setupCopper)
 	}
 }
 
@@ -345,7 +352,7 @@ func (v *winWizard) drawSetupButton(draw *winDrawItem) {
 	t, rect := v.theme, draw.rect
 	top, bottom := rgb(72, 59, 54), rgb(49, 39, 38)
 	border, text := rgb(118, 97, 82), setupText
-	if id := uintptr(draw.controlID); id == primaryAction || id >= homeInstall && id <= homeExit || id == serialSave || id == uninstallApply {
+	if id := uintptr(draw.controlID); id == primaryAction || id >= homeInstall && id <= homeExit || id == serialSave || id == uninstallApply || id == mediaApply {
 		top, bottom = rgb(158, 53, 38), rgb(78, 20, 20)
 		border, text = setupCopper, setupAmber
 	}

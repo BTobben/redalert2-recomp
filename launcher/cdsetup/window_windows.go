@@ -236,6 +236,8 @@ func (v *winWizard) windowProc(hwnd, message, wParam, lParam uintptr) uintptr {
 			switch {
 			case id == statusControl && v.page == 0:
 				return theme.colors(wParam, setupBase, setupAmber, theme.baseBrush)
+			case id == mediaAlliedPath || id == mediaSovietPath:
+				return theme.colors(wParam, setupField, setupText, theme.fieldBrush)
 			case id == logControl || id == alliedPath || id == sovietPath || id == patchPath || id == hdSource || id == location:
 				return theme.colors(wParam, setupField, setupMuted, theme.fieldBrush)
 			case id >= alliedLabel && id <= hdOpen && (v.page == homeInstall || v.page == homeUpdate):

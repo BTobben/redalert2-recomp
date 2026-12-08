@@ -373,7 +373,7 @@ func (a *installer) api(w http.ResponseWriter, r *http.Request, path string) {
 		} else {
 			reply(w, http.StatusOK, map[string]string{"path": selection})
 		}
-	case "api/bind-disc", "api/assign-serial", "api/uninstall":
+	case "api/bind-disc", "api/add-cd-media", "api/assign-serial", "api/uninstall":
 		a.maintenanceAPI(w, r, path)
 	case "api/placement":
 		a.place(w, r)
