@@ -27,7 +27,7 @@ var updateFiles = []struct{ path, base, release string }{
 	{"tools/setup.ps1", "1fe8f7db3c4847cd585214f0e9f299dd2ac66b33ebfa4d5988472d4ad10755b1", "1072471ccf427a8b1e65cf3309caa0b2c65648fa13c14c35380e0b52cec4f742"},
 	{"build.cmd", "279089689b4e296633a26100ab4471da9a17086f257b1ec6ff525bd222df0b30", "de0df488f9a69e3a68bdd7013fe7db179921e70b034bb9c9e29cd9451b725bba"},
 	{"tools/windows_build.py", "", "099de195d17999848cc960d7637f77247011edbd54b3ea0b9282ea18b8c740e3"},
-	{"tools/cd_install.py", "", "649aca8b08343c956fc8181472fc55fb90a4fdb5cdd2f8a76f2c0aa76a04e00c"},
+	{"tools/cd_install.py", "", "0b3e3e22d40357a707b2b7c1bd6eef335a9632a658175f8b441084b4ea873730"},
 	{"tools/cd_patch.py", "", "77c71fbfef831f47a877a0810857802b0605fb1bea9bc9055c9d5333e4a3f164"},
 	{"src/linux/menu.c", "2d11c2edc6f668e51e2eadf14ca6c26335d304053a7a11d7db5f43bdb61cff2e", "c0f664b66eb8f34ba9a1ae959ac1e9d863b9e8fee3b9953b5b9e356935690f71"},
 	{"src/runtime/present.c", "17887772b78ac698fcd6fc0bafaf259f94c25e7140ba9c3de62916e7d050e94d", "9b9e1a0359184b71d8aa75e2dca361de92473a16d0ffd6b14266fcb682a093b8"},

@@ -86,11 +86,16 @@ def media_directory(value, scratch, seven_zip, members=()):
     elif suffix not in ('.iso', '.mdf'):
         raise ValueError(f'Unsupported media: {media}. Use a CD folder, ISO, MDF or MDS.')
     scratch.mkdir()
-    image = image_to_iso(media, scratch / 'data.iso')
+    converted = scratch / 'data.iso'
+    image = image_to_iso(media, converted)
     unpacked = scratch / 'disc'
     # Extract the CD assets and install folder through 7-Zip on either host.
-    subprocess.run([seven_zip, 'x', '-y', '-ssc-', '-bso0', '-bsp0', f'-o{unpacked}', str(image), *members],
-                   check=True)
+    try:
+        subprocess.run([seven_zip, 'x', '-y', '-ssc-', '-bso0', '-bsp0', f'-o{unpacked}', str(image), *members],
+                       check=True)
+    finally:
+        if image == converted:
+            converted.unlink(missing_ok=True)
     return unpacked
 
 
@@ -216,6 +221,19 @@ def import_disc_data(cd1, cd2, destination):
         created = []
         try:
             for target, source in files.items():
+                if source.is_relative_to(scratch):
+                    try:
+                        # Both directories sit beside the selected game. Reuse
+                        # the extracted file without another copy of large movies.
+                        source.chmod(source.stat().st_mode | stat.S_IWUSR)
+                        os.link(source, target)
+                    except FileExistsError:
+                        raise
+                    except OSError:
+                        pass  # Filesystems without hard links can still import.
+                    else:
+                        created.append(target)
+                        continue
                 with target.open('xb') as output:
                     created.append(target)
                     with source.open('rb') as image:
